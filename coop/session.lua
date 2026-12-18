@@ -27,6 +27,8 @@ local PROTOCOL_VERSION = 1
 local HEARTBEAT_INTERVAL = 0.5
 local PEER_TIMEOUT = 6.0
 local CONNECT_RETRY_INTERVAL = 2.5
+local CONNECT_TIMEOUT = 15.0
+local REJECT_DISCONNECT_DELAY = 0.5
 
 -- 会话内部状态（每个进程一个单例会话）
 local _net = nil
@@ -50,6 +52,9 @@ local _paused = false
 local _last_ping = 0
 local _host_last_seen = 0
 local _connect_started = 0
+local _last_reconnect_attempt = 0
+local _connect_timeout = CONNECT_TIMEOUT
+local _pending_disconnects = {}
 local _entered_match = false
 local _ended_reason = nil
 
@@ -101,6 +106,46 @@ local function normalize_heroes(heroes)
 	end
 
 	return list
+end
+
+local function get_hero_registry()
+	local ok, HEROES = pcall(require, "heroes.registry")
+
+	if not ok or not HEROES then
+		return nil
+	end
+
+	if not HEROES.inited and HEROES.init then
+		pcall(HEROES.init, HEROES)
+	end
+
+	return HEROES
+end
+
+--- 返回第一个非法英雄名；全部合法返回 nil
+local function find_invalid_hero(list)
+	local HEROES = get_hero_registry()
+
+	if not HEROES or not HEROES.get then
+		return nil
+	end
+
+	for _, name in ipairs(list) do
+		local ok, module = pcall(HEROES.get, HEROES, name)
+
+		if not ok or not module then
+			return name
+		end
+	end
+
+	return nil
+end
+
+local function schedule_reject_disconnect(peer, now)
+	_pending_disconnects[#_pending_disconnects + 1] = {
+		peer = peer,
+		at = now + REJECT_DISCONNECT_DELAY
+	}
 end
 
 local function get_slot_heroes()
@@ -299,6 +344,10 @@ end
 
 --- 校验并合并开局配置字段；仅房主在 LOBBY 阶段可调用。
 local function apply_config_fields(target, cfg)
+	if cfg == nil then
+		return true
+	end
+
 	if type(cfg) ~= "table" then
 		return false, "config must be a table"
 	end
@@ -486,6 +535,14 @@ function session.host_start(opts)
 		_local_heroes = get_slot_heroes()
 	end
 
+	local bad_hero = find_invalid_hero(_local_heroes)
+
+	if bad_hero then
+		session.close()
+
+		return false, "unknown hero: " .. tostring(bad_hero)
+	end
+
 	_match_cfg = deep_copy(DEFAULT_CONFIG)
 	local ok_cfg, cfg_err = apply_config_fields(_match_cfg, opts.config)
 
@@ -533,6 +590,8 @@ function session.join(ip, port, opts)
 	_last_ping = 0
 	_host_last_seen = now_ts()
 	_connect_started = now_ts()
+	_last_reconnect_attempt = _connect_started
+	_connect_timeout = tonumber(opts.connect_timeout) or CONNECT_TIMEOUT
 	_entered_match = false
 	_ended_reason = nil
 	_host_peer = net_obj.server_peer
@@ -541,6 +600,14 @@ function session.join(ip, port, opts)
 
 	if #_local_heroes == 0 then
 		_local_heroes = get_slot_heroes()
+	end
+
+	local bad_hero = find_invalid_hero(_local_heroes)
+
+	if bad_hero then
+		session.close()
+
+		return false, "unknown hero: " .. tostring(bad_hero)
 	end
 
 	_match_cfg = deep_copy(DEFAULT_CONFIG)
@@ -581,6 +648,10 @@ function session.close()
 	_applied_cfg = nil
 	_speed_factor = 1
 	_paused = false
+	_connect_started = 0
+	_last_reconnect_attempt = 0
+	_connect_timeout = CONNECT_TIMEOUT
+	_pending_disconnects = {}
 	_entered_match = false
 	_ended_reason = nil
 	_local_heroes = {}
@@ -696,6 +767,12 @@ function session.set_local_heroes(heroes)
 
 	if #list == 0 then
 		return false, "empty heroes"
+	end
+
+	local bad_hero = find_invalid_hero(list)
+
+	if bad_hero then
+		return false, "unknown hero: " .. tostring(bad_hero)
 	end
 
 	if _state ~= session.STATE_LOBBY and _state ~= session.STATE_CONNECTING then
@@ -905,6 +982,18 @@ local function handle_hello(ev, msg, now)
 
 	local peer = ev.peer
 	local seat_id = _peer_seat[peer]
+	local heroes = normalize_heroes(msg.heroes or msg.hero)
+	local bad_hero = find_invalid_hero(heroes)
+
+	if bad_hero then
+		send_to_peer(peer, {
+			type = "reject",
+			reason = "invalid_hero"
+		})
+		schedule_reject_disconnect(peer, now)
+
+		return
+	end
 
 	if not seat_id then
 		seat_id = find_free_seat()
@@ -914,7 +1003,7 @@ local function handle_hello(ev, msg, now)
 				type = "reject",
 				reason = "room_full"
 			})
-			_net:disconnect_peer(peer)
+			schedule_reject_disconnect(peer, now)
 
 			return
 		end
@@ -927,7 +1016,7 @@ local function handle_hello(ev, msg, now)
 	seat.connected = true
 	seat.last_seen = now
 	seat.nickname = (type(msg.nickname) == "string" and msg.nickname ~= "" and msg.nickname) or ("P" .. seat_id)
-	seat.heroes = normalize_heroes(msg.heroes or msg.hero)
+	seat.heroes = heroes
 	seat.ready = false
 
 	send_welcome(peer, seat_id)
@@ -1029,8 +1118,10 @@ local function handle_disconnect(ev, now)
 			_peer_seat[ev.peer] = nil
 		end
 	elseif _role == "client" and ev.peer == _host_peer then
-		_state = session.STATE_ENDED
-		_ended_reason = "host_disconnected"
+		if _state ~= session.STATE_CONNECTING and _state ~= session.STATE_ENDED then
+			_state = session.STATE_ENDED
+			_ended_reason = "host_disconnected"
+		end
 	end
 end
 
@@ -1082,13 +1173,17 @@ local function handle_receive(ev, now)
 			local seat = get_seat_by_peer(ev.peer)
 
 			if seat then
-				seat.heroes = normalize_heroes(msg.heroes or msg.hero)
-				broadcast({
-					type = "hero",
-					seat_id = seat.seat_id,
-					heroes = deep_copy(seat.heroes)
-				})
-				broadcast_room(ev.peer)
+				local heroes = normalize_heroes(msg.heroes or msg.hero)
+
+				if not find_invalid_hero(heroes) then
+					seat.heroes = heroes
+					broadcast({
+						type = "hero",
+						seat_id = seat.seat_id,
+						heroes = deep_copy(seat.heroes)
+					})
+					broadcast_room(ev.peer)
+				end
 			end
 		elseif _role == "client" then
 			local sid = tonumber(msg.seat_id)
@@ -1184,22 +1279,26 @@ end
 
 local function reconnect_client()
 	if _role ~= "client" then
-		return
+		return false
 	end
 
 	if _net then
 		_net:destroy()
+		_net = nil
 	end
 
 	local net_obj = net.create_client(_host_ip, _port)
 
 	if not net_obj then
-		return
+		_host_peer = nil
+
+		return false
 	end
 
 	_net = net_obj
 	_host_peer = net_obj.server_peer
-	_connect_started = now_ts()
+
+	return true
 end
 
 --- 每帧/每 tick 调用：非阻塞轮询 ENet、处理心跳与断线超时
@@ -1231,9 +1330,43 @@ function session.update(dt)
 		end
 	end
 
+	if #_pending_disconnects > 0 then
+		for i = #_pending_disconnects, 1, -1 do
+			local item = _pending_disconnects[i]
+
+			if now >= item.at then
+				table.remove(_pending_disconnects, i)
+
+				if _net then
+					_net:disconnect_peer(item.peer)
+				end
+			end
+		end
+	end
+
 	if _state == session.STATE_CONNECTING then
-		if now - _connect_started > CONNECT_RETRY_INTERVAL then
-			reconnect_client()
+		if now - _connect_started > _connect_timeout then
+			if _net then
+				_net:destroy()
+				_net = nil
+			end
+
+			_host_peer = nil
+			_state = session.STATE_ENDED
+			_ended_reason = "connect_failed"
+
+			return
+		end
+
+		if now - _last_reconnect_attempt >= CONNECT_RETRY_INTERVAL then
+			_last_reconnect_attempt = now
+
+			if not reconnect_client() then
+				_state = session.STATE_ENDED
+				_ended_reason = "connect_failed"
+
+				return
+			end
 		end
 
 		return

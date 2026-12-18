@@ -39,7 +39,8 @@ function handler.join(harness, args)
 	local ok, err = coop.join(args.host or args.ip or "127.0.0.1", args.port, {
 		nickname = args.nickname,
 		hero = args.hero,
-		heroes = args.heroes
+		heroes = args.heroes,
+		connect_timeout = args.connect_timeout
 	})
 
 	if not ok then
@@ -193,6 +194,70 @@ function handler.set_paused(harness, args)
 	return coop.get_room_state()
 end
 
+function handler.try_invalid_hero(harness, args)
+	local ok, err = coop.join(args.host or "127.0.0.1", args.port, {
+		nickname = args.nickname or "BadHero",
+		hero = args.hero or "hero_not_exist"
+	})
+
+	if ok then
+		coop.close()
+		error("invalid hero must be rejected at room layer")
+	end
+
+	if not tostring(err):find("unknown hero") then
+		error("unexpected invalid hero error: " .. tostring(err))
+	end
+
+	return {
+		rejected = true,
+		reason = err
+	}
+end
+
+function handler.press_pause_ui(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local gui = game.game_gui
+	local before = game.store.paused
+	local hud = gui.hud_pause
+
+	if coop.is_host() then
+		error("press_pause_ui is intended for non-host client checks")
+	end
+
+	if hud and hud.children and hud.children[1] and hud.children[1].on_click then
+		hud.children[1].on_click(hud.children[1])
+	end
+
+	gui.pauseview:show()
+
+	if game.store.paused ~= before then
+		error("non-host pause UI changed local paused state")
+	end
+
+	if not gui.pauseview.hidden then
+		error("non-host pause view opened")
+	end
+
+	if hud and not hud.hidden then
+		error("non-host HUD pause button is not hidden")
+	end
+
+	gui.pauseview:hide()
+
+	if game.store.paused ~= before then
+		error("non-host pause UI hide changed local paused state")
+	end
+
+	return {
+		pause_blocked = true,
+		paused = game.store.paused,
+		pauseview_hidden = gui.pauseview.hidden,
+		hud_pause_hidden = hud and hud.hidden == true or false
+	}
+end
+
 function handler.press_cheats(harness, args)
 	local util = require("dove_modules.test.util")
 	local game = util.require_game(harness)
@@ -236,6 +301,10 @@ function handler.expect(harness, args)
 
 	if args.state and snap.state ~= args.state then
 		error(string.format("coop state mismatch: got %s, expected %s", tostring(snap.state), tostring(args.state)))
+	end
+
+	if args.ended_reason and snap.ended_reason ~= args.ended_reason then
+		error(string.format("ended_reason mismatch: got %s, expected %s", tostring(snap.ended_reason), tostring(args.ended_reason)))
 	end
 
 	if args.seat_id and snap.seat_id ~= tonumber(args.seat_id) then

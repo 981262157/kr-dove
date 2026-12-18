@@ -489,6 +489,10 @@ function game_gui:init(w, h, game)
 	hud_pause.pos = v(sw + -37, -21)
 	hud_pause.scale = v(0.9 * hud_scale, 0.9 * hud_scale)
 
+	if coop.is_active() and not coop.is_host() then
+		hud_pause.hidden = true
+	end
+
 	local pauseview = PauseView:new()
 
 	pauseview.anchor = v(pauseview.size.x * 0.5, pauseview.size.y * 0.5)
@@ -1156,7 +1160,7 @@ function game_gui:focus(focus)
 		return
 	end
 
-	if self.pause_on_switch and self.pauseview then
+	if self.pause_on_switch and self.pauseview and (not coop.is_active() or coop.is_host()) then
 		self.pauseview:show()
 	end
 end
@@ -3607,6 +3611,10 @@ function HudPauseButton:initialize()
 	button.draw = KF.draw_without_children_and_clip
 
 	function button.on_click()
+		if coop.is_active() and not coop.is_host() then
+			return
+		end
+
 		S:queue("GUIButtonCommon")
 		game_gui.pauseview:show()
 	end
@@ -3777,6 +3785,10 @@ function PauseView:initialize()
 		btn_random.pos.x = right_x
 		btn_random.pos.y = button_height
 		function btn_random.on_click()
+			if coop.is_active() then
+				return
+			end
+
 			S:queue("GUIButtonCommon")
 			game_gui:build_random_towers()
 			game_gui.game.store.step = true
@@ -3930,6 +3942,10 @@ function PauseView:initialize()
 end
 
 function PauseView:show()
+	if coop.is_active() and not coop.is_host() then
+		return
+	end
+
 	if self.tweener then
 		timer:cancel(self.tweener)
 	end
@@ -3965,6 +3981,10 @@ function PauseView:show()
 end
 
 function PauseView:hide()
+	if coop.is_active() and not coop.is_host() then
+		return
+	end
+
 	if self.tweener then
 		timer:cancel(self.tweener)
 	end
