@@ -1,6 +1,7 @@
 -- 联机房间与对局会话：P1 房主、P2/P3 客户端、席位管理、开局配置锁定、英雄交换、
 -- 心跳/断线检测、统一倍速与暂停同步。
 local net = require("coop.net")
+local log = require("lib.klua.log"):new("coop_session")
 
 local session = {}
 
@@ -57,6 +58,15 @@ local _connect_timeout = CONNECT_TIMEOUT
 local _pending_disconnects = {}
 local _entered_match = false
 local _ended_reason = nil
+
+-- Phase 2: 漏怪接力 / 全局状态同步
+local _leak_seq = 0
+local _in_flight_leaks = {}
+local _seat_alive = { true, true, true }
+local _seat_reported = { true, false, false }
+local _match_state_timer = 0
+local _peer_state_timer = 0
+local MATCH_STATE_INTERVAL = 0.1
 
 local function now_ts()
 	if love and love.timer and love.timer.getTime then
@@ -186,6 +196,8 @@ local function reset_seats()
 end
 
 local function serialize_seat(seat)
+	seat = seat or make_empty_seat(0)
+
 	return {
 		seat_id = seat.seat_id,
 		nickname = seat.nickname or "",
@@ -270,6 +282,25 @@ local function apply_pause_to_game(paused)
 	if g and g.store then
 		g.store.paused = paused and true or false
 	end
+end
+
+local function get_game_store()
+	local g = rawget(_G, "game")
+
+	if g and g.store then
+		return g.store
+	end
+
+	return nil
+end
+
+local function reset_relay_state()
+	_leak_seq = 0
+	_in_flight_leaks = {}
+	_seat_alive = { true, true, true }
+	_seat_reported = { true, false, false }
+	_match_state_timer = 0
+	_peer_state_timer = 0
 end
 
 local function get_seat_by_peer(peer)
@@ -531,6 +562,8 @@ function session.host_start(opts)
 	_local_nickname = opts.nickname or "P1"
 	_local_heroes = normalize_heroes(opts.heroes or opts.hero)
 
+	reset_relay_state()
+
 	if #_local_heroes == 0 then
 		_local_heroes = get_slot_heroes()
 	end
@@ -598,6 +631,8 @@ function session.join(ip, port, opts)
 	_local_nickname = opts.nickname or "P2"
 	_local_heroes = normalize_heroes(opts.heroes or opts.hero)
 
+	reset_relay_state()
+
 	if #_local_heroes == 0 then
 		_local_heroes = get_slot_heroes()
 	end
@@ -654,6 +689,7 @@ function session.close()
 	_pending_disconnects = {}
 	_entered_match = false
 	_ended_reason = nil
+	reset_relay_state()
 	_local_heroes = {}
 	_local_nickname = ""
 	_match_cfg = nil
@@ -975,6 +1011,268 @@ function session.host_set_paused(paused)
 	return true
 end
 
+function session.next_leak_id()
+	_leak_seq = _leak_seq + 1
+
+	return tostring(_seat_id or 0) .. ":" .. tostring(_leak_seq)
+end
+
+local function copy_leak_message(payload, msg_type)
+	return {
+		type = msg_type,
+		leak_id = payload.leak_id,
+		template_name = payload.template_name,
+		hp = payload.hp,
+		hp_max = payload.hp_max,
+		origin_pi = payload.origin_pi,
+		origin_spi = payload.origin_spi,
+		spawn_data = deep_copy(payload.spawn_data)
+	}
+end
+
+--- P1/P2 漏怪：P1 直接发 P2 并登记在途；P2 发 Host 由 Host 转发 P3
+function session.send_leak_payload(payload)
+	if not _net or type(payload) ~= "table" then
+		return false, "invalid payload"
+	end
+
+	if _role == "host" then
+		if not payload.leak_id then
+			payload.leak_id = session.next_leak_id()
+		end
+
+		_in_flight_leaks[payload.leak_id] = true
+
+		local ok, err = send_to_seat(2, copy_leak_message(payload, "leak_forward"))
+
+		if not ok then
+			_in_flight_leaks[payload.leak_id] = nil
+
+			return false, err or "send to P2 failed"
+		end
+
+		return true
+	elseif _role == "client" and _seat_id == 2 and _host_peer then
+		if not payload.leak_id then
+			payload.leak_id = session.next_leak_id()
+		end
+
+		return send_to_peer(_host_peer, copy_leak_message(payload, "leak_to_host"))
+	end
+
+	return false, "seat cannot forward leak"
+end
+
+function session.ack_leak(leak_id)
+	if _role == "client" and _host_peer and leak_id then
+		send_to_peer(_host_peer, {
+			type = "leak_ack",
+			leak_id = leak_id
+		})
+	end
+end
+
+function session.send_lives_spend(new_lives, amount)
+	if _role == "client" and _seat_id == 3 and _host_peer then
+		send_to_peer(_host_peer, {
+			type = "lives_spend",
+			lives = new_lives,
+			amount = amount or 0
+		})
+	elseif _role == "host" then
+		broadcast({
+			type = "lives_sync",
+			lives = new_lives
+		})
+	end
+end
+
+function session.host_set_lives(lives)
+	if _role ~= "host" then
+		return false, "only host can set lives"
+	end
+
+	local value = tonumber(lives)
+
+	if value == nil then
+		return false, "invalid lives"
+	end
+
+	local store = get_game_store()
+
+	if store then
+		store.lives = value
+	end
+
+	broadcast({
+		type = "lives_sync",
+		lives = value
+	})
+
+	return true
+end
+
+function session.debug_add_in_flight(leak_id)
+	if _role == "host" then
+		_in_flight_leaks[tostring(leak_id or "debug")] = true
+	end
+end
+
+function session.debug_remove_in_flight(leak_id)
+	if _role == "host" then
+		_in_flight_leaks[tostring(leak_id or "debug")] = nil
+	end
+end
+
+function session.get_in_flight_count()
+	local count = 0
+
+	for _ in pairs(_in_flight_leaks) do
+		count = count + 1
+	end
+
+	return count
+end
+
+--- 仅房主判定全局胜利：无在途漏怪且三端均无存活敌人
+function session.can_host_victory(store)
+	if not session.is_active() or _role ~= "host" then
+		return false
+	end
+
+	if next(_in_flight_leaks) ~= nil then
+		return false
+	end
+
+	local s = store or get_game_store()
+
+	if not s then
+		return false
+	end
+
+	local ok, LU = pcall(require, "level_utils")
+
+	if ok and LU and LU.has_alive_enemies(s) then
+		return false
+	end
+
+	for i = 2, 3 do
+		if not _seat_reported[i] or _seat_alive[i] then
+			return false
+		end
+	end
+
+	return true
+end
+
+function session.broadcast_victory(store)
+	if _role ~= "host" then
+		return false
+	end
+
+	broadcast({
+		type = "victory",
+		lives_left = store and store.lives or nil
+	})
+
+	return true
+end
+
+local function apply_remote_victory(msg)
+	local store = get_game_store()
+
+	if not store or store.game_outcome then
+		return
+	end
+
+	if msg and msg.lives_left ~= nil then
+		store.lives = msg.lives_left
+	end
+
+	local stars = 1
+
+	if store.level_mode == 1 then
+		if store.lives >= 18 then
+			stars = 3
+		elseif store.lives >= 6 then
+			stars = 2
+		end
+	end
+
+	store.game_outcome = {
+		victory = true,
+		lives_left = store.lives,
+		stars = stars,
+		gen_id = store.gen_id,
+		level_idx = store.level_idx,
+		level_mode = store.level_mode,
+		level_difficulty = store.level_difficulty
+	}
+
+	local signal = require("lib.hump.signal")
+
+	signal.emit("game-victory", store)
+	signal.emit("game-victory-after", store)
+end
+
+local function send_match_state(store)
+	if _role ~= "host" then
+		return
+	end
+
+	local s = store or get_game_store()
+
+	if not s then
+		return
+	end
+
+	broadcast({
+		type = "match_state",
+		lives = s.lives,
+		wave_group_number = s.wave_group_number or 0,
+		wave_group_total = s.wave_group_total or 0,
+		waves_finished = s.waves_finished == true,
+		next_wave_ready = s.next_wave_group_ready ~= nil
+	})
+end
+
+local function apply_match_state(msg, store)
+	local s = store or get_game_store()
+
+	if not s then
+		return
+	end
+
+	if msg.lives ~= nil then
+		s.lives = msg.lives
+	end
+
+	if msg.wave_group_number ~= nil then
+		s.wave_group_number = msg.wave_group_number
+	end
+
+	if msg.wave_group_total ~= nil then
+		s.wave_group_total = msg.wave_group_total
+	end
+
+	if msg.waves_finished ~= nil then
+		s.waves_finished = msg.waves_finished == true
+	end
+
+	if msg.next_wave_ready ~= nil then
+		if msg.next_wave_ready then
+			if not s.next_wave_group_ready then
+				s.next_wave_group_ready = {
+					group_idx = (tonumber(msg.wave_group_number) or 0) + 1,
+					coop_remote = true
+				}
+			end
+		else
+			s.next_wave_group_ready = nil
+		end
+	end
+end
+
 local function handle_hello(ev, msg, now)
 	if _role ~= "host" then
 		return
@@ -1245,6 +1543,81 @@ local function handle_receive(ev, now)
 			_paused = msg.paused == true
 			apply_pause_to_game(_paused)
 		end
+	elseif msg_type == "peer_state" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat then
+				_seat_alive[seat.seat_id] = msg.alive_enemies == true
+				_seat_reported[seat.seat_id] = true
+			end
+		end
+	elseif msg_type == "match_state" then
+		if _role == "client" then
+			apply_match_state(msg)
+		end
+	elseif msg_type == "leak_forward" then
+		if _role == "client" and (_seat_id == 2 or _seat_id == 3) then
+			local store = get_game_store()
+
+			if store then
+				local ok_relay, relay = pcall(require, "coop.relay")
+
+				if ok_relay and relay then
+					relay.spawn_leaked_enemy(store, msg)
+				end
+			end
+
+			session.ack_leak(msg.leak_id)
+		end
+	elseif msg_type == "leak_to_host" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat and seat.seat_id == 2 and msg.leak_id then
+				_in_flight_leaks[msg.leak_id] = true
+
+				local ok, err = send_to_seat(3, copy_leak_message(msg, "leak_forward"))
+
+				if not ok then
+					_in_flight_leaks[msg.leak_id] = nil
+					log.error("forward P2 leak to P3 failed: %s", tostring(err))
+				end
+			end
+		end
+	elseif msg_type == "leak_ack" then
+		if _role == "host" and msg.leak_id then
+			_in_flight_leaks[msg.leak_id] = nil
+		end
+	elseif msg_type == "lives_spend" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat and seat.seat_id == 3 and msg.lives ~= nil then
+				local store = get_game_store()
+
+				if store then
+					store.lives = msg.lives
+				end
+
+				broadcast({
+					type = "lives_sync",
+					lives = msg.lives
+				})
+			end
+		end
+	elseif msg_type == "lives_sync" then
+		if _role == "client" and msg.lives ~= nil then
+			local store = get_game_store()
+
+			if store then
+				store.lives = msg.lives
+			end
+		end
+	elseif msg_type == "victory" then
+		if _role == "client" then
+			apply_remote_victory(msg)
+		end
 	elseif msg_type == "reject" then
 		if _role == "client" then
 			_state = session.STATE_ENDED
@@ -1407,6 +1780,48 @@ function session.update(dt)
 			_ended_reason = "heartbeat_timeout"
 		end
 	end
+
+	if _state == session.STATE_IN_GAME then
+		local delta = tonumber(dt) or 0
+
+		if _role == "host" then
+			_match_state_timer = _match_state_timer + delta
+
+			if _match_state_timer >= MATCH_STATE_INTERVAL then
+				_match_state_timer = 0
+
+				local store = get_game_store()
+
+				if store then
+					local ok_lu, LU = pcall(require, "level_utils")
+
+					_seat_alive[1] = (ok_lu and LU and LU.has_alive_enemies(store)) and true or false
+					_seat_reported[1] = true
+					send_match_state(store)
+				end
+			end
+		elseif _host_peer then
+			_peer_state_timer = _peer_state_timer + delta
+
+			if _peer_state_timer >= MATCH_STATE_INTERVAL then
+				_peer_state_timer = 0
+
+				local store = get_game_store()
+				local alive = false
+
+				if store then
+					local ok_lu, LU = pcall(require, "level_utils")
+
+					alive = (ok_lu and LU and LU.has_alive_enemies(store)) and true or false
+				end
+
+				send_to_peer(_host_peer, {
+					type = "peer_state",
+					alive_enemies = alive
+				})
+			end
+		end
+	end
 end
 
 function session.get_room_state()
@@ -1435,7 +1850,21 @@ function session.get_room_state()
 		paused = _paused == true,
 		config_applied = _config_applied == true,
 		connected_count = connected,
-		ended_reason = _ended_reason or ""
+		ended_reason = _ended_reason or "",
+		in_flight_count = session.get_in_flight_count(),
+		in_flight_leaks = (function()
+			local list = {}
+
+			for id in pairs(_in_flight_leaks) do
+				list[#list + 1] = id
+			end
+
+			table.sort(list)
+
+			return list
+		end)(),
+		seat_alive = { _seat_alive[1] == true, _seat_alive[2] == true, _seat_alive[3] == true },
+		seat_reported = { _seat_reported[1] == true, _seat_reported[2] == true, _seat_reported[3] == true }
 	}
 end
 
@@ -1454,6 +1883,14 @@ function session.get_room_summary_lines()
 	end
 
 	lines[#lines + 1] = string.format("Room %s | speed %gx%s", _state, _speed_factor, _paused and " | PAUSED" or "")
+
+	if _state == session.STATE_IN_GAME then
+		local store = get_game_store()
+
+		if store then
+			lines[#lines + 1] = string.format("Wave %d/%d%s", store.wave_group_number or 0, store.wave_group_total or 0, store.next_wave_group_ready and " (next ready)" or "")
+		end
+	end
 
 	return lines
 end

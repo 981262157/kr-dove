@@ -18,6 +18,7 @@ local W = require("wave_db")
 local configer = require("dove_modules.configer")
 local WU = require("all.wave_utils")
 local coop = require("coop.session")
+local coop_relay = require("coop.relay")
 local log = require("lib.klua.log"):new("systems")
 
 local fts = U.fts
@@ -51,9 +52,11 @@ local function spawner(store, wave, group_id)
 				local e = E:create_entity(current_creep)
 
 				if e then
+					local spi = s.fixed_sub_path == 1 and s.path or random(#path)
 					e.nav_path.pi = pi
-					e.nav_path.spi = s.fixed_sub_path == 1 and s.path or random(#path)
+					e.nav_path.spi = spi
 					e.nav_path.ni = P:get_start_node(pi)
+					coop_relay.attach_origin_path(e, pi, spi)
 					e.spawn_data = s.spawn_data
 
 					simulation:queue_insert_entity(e)

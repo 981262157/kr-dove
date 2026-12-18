@@ -16,6 +16,7 @@ local TU = require("all.tower_utils")
 local LU = require("level_utils")
 local UP = require("kr1.upgrades")
 local kr5_tb = require("kr5_taunt_balloon")
+local coop_relay = require("coop.relay")
 
 local V = require("lib.klua.vector")
 local bit = require("bit")
@@ -652,6 +653,12 @@ function SU.do_death_spawns(store, this)
 			else
 				s.nav_path.spi = this.nav_path.spi
 				s.nav_path.ni = this.nav_path.ni + 2
+			end
+
+			if this.coop_origin_pi ~= nil then
+				coop_relay.attach_origin_path(s, this.coop_origin_pi, this.coop_origin_spi)
+			else
+				coop_relay.attach_origin_path(s, this.nav_path.pi, this.nav_path.spi)
 			end
 		end
 
@@ -4792,6 +4799,8 @@ function SU.y_spawner_spawn(store, this)
 			sp._last_subpath = km.zmod(sp._last_subpath + 1, #sp.allowed_subpaths)
 			spawn.nav_path.spi = sp.allowed_subpaths[sp._last_subpath]
 		end
+
+		coop_relay.attach_origin_path(spawn, sp.pi, spawn.nav_path.spi)
 
 		if sp.forced_waypoint_offset then
 			spawn.motion.forced_waypoint = V.v(this.pos.x + sp.forced_waypoint_offset.x, this.pos.y + sp.forced_waypoint_offset.y)

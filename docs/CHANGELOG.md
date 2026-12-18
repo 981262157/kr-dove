@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### Phase 2：主从出怪与三级残血漏怪接力闭环（kr-agent2）
+- Git 流程：先将 Phase 1 测试报告（docs/TEST_REPORT_phase1.md）提交到 feat/phase1 并合并回 master，再从 master 切出 feat/phase2 分支开发。
+- 主从出怪与波次同步（O-1/O-2）：仅 P1 运行 `wave_spawn` / `wave_spawn_tsv`；房主通过 `match_state` 周期广播（0.1s 间隔）`lives / wave_group_number / wave_group_total / waves_finished / next_wave_ready`，P2/P3 同步显示全局波次进度与下波就绪提示（HUD 波次标签 `>` 后缀 + 房间摘要行 `(next ready)`），并封禁非 P1 的 `WaveFlag:on_click` 与波次热键。
+- 不可变出生路径：新增 `coop/relay.lua` 的 `attach_origin_path` / `ensure_origin_path`；在 Lua/TSV 波次生成、脚本刷怪、custom spawn、死亡分裂与变形继承处绑定 `coop_origin_pi/coop_origin_spi`，并在 `enemy:on_insert_unconditional` 兜底沿 `path_db.path_connections_reverse` 回溯根路径，避免经过路径拼接/传送门后起点漂移。
+- 三级漏怪接力：`all/systems/enemy.lua` 终点检测接入联机分支：P1→P2 由 Host 直接投递、P2→P3 经 Host 路由转发，消息携带 `{leak_id, template_name, hp, hp_max, origin_pi, origin_spi, spawn_data}`；P1/P2/P3 终点全部移除 `store.player_gold = store.player_gold + e.enemy.gold`（严禁放怪刷钱）。接收端在 `queue_insert_entity` 前同时写入 `health.hp_max`、`health.hp`、`health.patched = true`，严格保留实际残血（含 1 HP，不回满不设保底）并防止 `enemy.lua` / `health.lua` 覆写；P3 终点扣全队共享 `lives` 并通过 `lives_spend` → Host `lives_sync` 广播同步（不回传 P1），不触发终点加钱。
+- 全局胜负与在途漏怪防假胜：P2/P3 禁用本地 `waves_finished` 判胜分支；Host 维护 `_in_flight_leaks`（P1/P2 漏怪发出时登记，收到接收端 `LEAK_ACK` 后移除）并汇总三端存活敌人状态（客户端 `peer_state` 周期上报）；仅 P1 在 `waves_finished`、三端均无存活敌人且 `next(in_flight_leaks) == nil` 时判胜并广播 `victory`，P2/P3 收到后同步弹出胜利结算；`lives <= 0` 通过共享血量同步三端判负；Boss/特殊关保留三端同步运行关卡脚本的最简策略（PRD F3.3）。
+- 自动化验证：新增 `tests/coop/phase2_relay.ps1`（三端无头，多起点 + 路径拼接地图 kr1 第 7 关），覆盖 O-3（P1 出怪时 P2/P3 初始零自生怪）、`origin_pi/spi` 保留与 path_db 回溯（4→2）、1 HP 严格继承（`hp/hp_max/patched`）、三端终点禁加钱、在途漏怪防假胜（Host 注入在途 leak 时不得判胜，清除后判胜并广播）、P3 扣血 20→19→0 与三端同步判负。
+- 自检结果：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 2` 退出码 `0`；`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 1` 回归退出码 `0`（Phase 1 用例全部通过）；`luacheck` 未安装、无独立 `lua/luajit` CLI 仍按脚本约定 SKIP。
+- 环境说明：无头测试仍依赖本地占位 DDS（缺失时由测试脚本按 `.bin` 清单生成，已 gitignore）；真实运行需同步完整美术资源。
+
 ### Phase 1：底座准备与局域网房间联调（kr-agent2）
 - 环境与基线：保留 `docs/`、`scripts/`、`tests/`、`.luacheckrc` 拉取 `CrazySpottedDove/KingdomRushDove` 基线；本机 LÖVE 11.5 可被 `scripts/verify.ps1` 检测。
 - 新增 `coop/net.lua`：基于 lua-enet 的 Host/Client 生命周期、JSON 消息收发、可靠/不可靠通道（Channel 0 可靠 / Channel 1 不可靠预留）、非阻塞事件轮询与 peer 连接表维护。

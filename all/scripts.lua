@@ -18,6 +18,7 @@ local configer = require("dove_modules.configer")
 local LU = require("level_utils")
 local UP = require("kr1.upgrades")
 local configer = require("dove_modules.configer")
+local coop_relay = require("coop.relay")
 
 local V = require("lib.klua.vector")
 local bit = require("bit")
@@ -1250,6 +1251,7 @@ function scripts.enemies_spawner.update(this, store)
 			spawn.nav_path.pi = e_pi
 			spawn.nav_path.spi = e_spi
 			spawn.nav_path.ni = e_ni
+			coop_relay.attach_origin_path(spawn, e_pi, e_spi)
 
 			if sp.use_node_pos then
 				local npos = P:node_pos_ref(e_pi, e_spi, e_ni)
@@ -8084,6 +8086,7 @@ function scripts.mega_spawner.update(this, store)
 						e.nav_path.pi = node.pi
 						e.nav_path.spi = node.spi
 						e.nav_path.ni = node.ni
+						coop_relay.attach_origin_path(e, node.pi, node.spi)
 						e.pos = V.vclone(p_from)
 						e.motion.forced_waypoint = P:node_pos(e.nav_path.pi, e.nav_path.spi, e.nav_path.ni)
 
@@ -8578,6 +8581,12 @@ function scripts.mod_lycanthropy.update(this, store)
 			e.nav_path.pi = target.nav_path.pi
 			e.nav_path.spi = target.nav_path.spi
 			e.nav_path.ni = target.nav_path.ni
+
+			if target.coop_origin_pi ~= nil then
+				coop_relay.attach_origin_path(e, target.coop_origin_pi, target.coop_origin_spi)
+			else
+				coop_relay.attach_origin_path(e, target.nav_path.pi, target.nav_path.spi)
+			end
 		else
 			local nearest = P:nearest_nodes(e.pos.x, e.pos.y, nil, {1, 2, 3}, true, NF_RALLY)
 

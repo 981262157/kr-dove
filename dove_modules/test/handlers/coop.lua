@@ -15,6 +15,79 @@ local function number_equal(a, b)
 	return a ~= nil and b ~= nil and math.abs(tonumber(a) - tonumber(b)) < 1e-9
 end
 
+local function list_enemies(store)
+	local out = {}
+
+	if not store or not store.enemies then
+		return out
+	end
+
+	for _, e in pairs(store.enemies) do
+		if e.enemy and not e.pending_removal and not (e.health and e.health.dead) then
+			out[#out + 1] = e
+		end
+	end
+
+	table.sort(out, function(a, b)
+		return (a.id or 0) < (b.id or 0)
+	end)
+
+	return out
+end
+
+local function enemy_matches(e, args)
+	if args.template and e.template_name ~= args.template then
+		return false
+	end
+
+	if args.hp ~= nil and not number_equal(e.health and e.health.hp, args.hp) then
+		return false
+	end
+
+	if args.hp_max ~= nil and not number_equal(e.health and e.health.hp_max, args.hp_max) then
+		return false
+	end
+
+	if args.patched ~= nil and ((e.health and e.health.patched == true) ~= (args.patched == true)) then
+		return false
+	end
+
+	if args.pi ~= nil and (e.nav_path and e.nav_path.pi) ~= tonumber(args.pi) then
+		return false
+	end
+
+	if args.spi ~= nil and (e.nav_path and e.nav_path.spi) ~= tonumber(args.spi) then
+		return false
+	end
+
+	if args.origin_pi ~= nil and e.coop_origin_pi ~= tonumber(args.origin_pi) then
+		return false
+	end
+
+	if args.origin_spi ~= nil and e.coop_origin_spi ~= tonumber(args.origin_spi) then
+		return false
+	end
+
+	return true
+end
+
+local function enemy_to_info(e)
+	return {
+		id = e.id,
+		template = e.template_name,
+		hp = e.health and e.health.hp or nil,
+		hp_max = e.health and e.health.hp_max or nil,
+		patched = e.health and e.health.patched == true or false,
+		pi = e.nav_path and e.nav_path.pi or nil,
+		spi = e.nav_path and e.nav_path.spi or nil,
+		ni = e.nav_path and e.nav_path.ni or nil,
+		origin_pi = e.coop_origin_pi,
+		origin_spi = e.coop_origin_spi,
+		gold = e.enemy and e.enemy.gold or nil,
+		lives_cost = e.enemy and e.enemy.lives_cost or nil
+	}
+end
+
 function handler.host(harness, args)
 	ensure_slot()
 
@@ -135,6 +208,44 @@ function handler.wait(harness, args)
 			if game and game.store.paused ~= expected_paused then
 				ok = false
 			end
+		end
+
+		local store = game and game.store
+
+		if args.lives ~= nil and (not store or not number_equal(store.lives, args.lives)) then
+			ok = false
+		end
+
+		if args.gold ~= nil and (not store or not number_equal(store.player_gold, args.gold)) then
+			ok = false
+		end
+
+		if args.victory ~= nil then
+			local expected = args.victory == true
+
+			if not store or not store.game_outcome or ((store.game_outcome.victory == true) ~= expected) then
+				ok = false
+			end
+		end
+
+		if args.in_flight_count ~= nil and snap.in_flight_count ~= tonumber(args.in_flight_count) then
+			ok = false
+		end
+
+		if args.wave_group_number ~= nil and (not store or (store.wave_group_number or 0) ~= tonumber(args.wave_group_number)) then
+			ok = false
+		end
+
+		if args.next_wave_ready ~= nil and (not store or ((store.next_wave_group_ready ~= nil) ~= (args.next_wave_ready == true))) then
+			ok = false
+		end
+
+		if args.enemy_count_zero and #list_enemies(store) ~= 0 then
+			ok = false
+		end
+
+		if args.enemy_min and #list_enemies(store) < tonumber(args.enemy_min) then
+			ok = false
 		end
 
 		if ok then
@@ -427,6 +538,58 @@ function handler.expect(harness, args)
 		error(string.format("lives mismatch: got %s, expected %s", tostring(game.store.lives), tostring(args.lives)))
 	end
 
+	if args.gold ~= nil and game and not number_equal(game.store.player_gold, args.gold) then
+		error(string.format("gold mismatch: got %s, expected %s", tostring(game.store.player_gold), tostring(args.gold)))
+	end
+
+	if args.victory ~= nil then
+		local expected = args.victory == true
+
+		if not game or not game.store.game_outcome or ((game.store.game_outcome.victory == true) ~= expected) then
+			error("victory mismatch: got " .. tostring(game and game.store.game_outcome and game.store.game_outcome.victory) .. ", expected " .. tostring(expected))
+		end
+	end
+
+	if args.in_flight_count ~= nil and snap.in_flight_count ~= tonumber(args.in_flight_count) then
+		error(string.format("in_flight_count mismatch: got %s, expected %s", tostring(snap.in_flight_count), tostring(args.in_flight_count)))
+	end
+
+	if args.enemy_count_zero and #list_enemies(game and game.store) ~= 0 then
+		error("expected zero alive enemies, got " .. tostring(#list_enemies(game and game.store)))
+	end
+
+	if args.enemy_min and #list_enemies(game and game.store) < tonumber(args.enemy_min) then
+		error("expected at least " .. tostring(args.enemy_min) .. " alive enemies, got " .. tostring(#list_enemies(game and game.store)))
+	end
+
+	if args.wave_group_number ~= nil and (not game or (game.store.wave_group_number or 0) ~= tonumber(args.wave_group_number)) then
+		error("wave_group_number mismatch: got " .. tostring(game and game.store.wave_group_number))
+	end
+
+	if args.waves_finished ~= nil and (not game or ((game.store.waves_finished == true) ~= (args.waves_finished == true))) then
+		error("waves_finished mismatch: got " .. tostring(game and game.store.waves_finished))
+	end
+
+	if args.next_wave_ready ~= nil and (not game or ((game.store.next_wave_group_ready ~= nil) ~= (args.next_wave_ready == true))) then
+		error("next_wave_ready mismatch: got " .. tostring(game and game.store.next_wave_group_ready ~= nil))
+	end
+
+	if type(args.seat_alive) == "table" then
+		for i = 1, 3 do
+			if args.seat_alive[i] ~= nil and (snap.seat_alive[i] == true) ~= (args.seat_alive[i] == true) then
+				error(string.format("seat_alive[%d] mismatch: got %s, expected %s", i, tostring(snap.seat_alive[i]), tostring(args.seat_alive[i])))
+			end
+		end
+	end
+
+	if type(args.seat_reported) == "table" then
+		for i = 1, 3 do
+			if args.seat_reported[i] ~= nil and (snap.seat_reported[i] == true) ~= (args.seat_reported[i] == true) then
+				error(string.format("seat_reported[%d] mismatch: got %s, expected %s", i, tostring(snap.seat_reported[i]), tostring(args.seat_reported[i])))
+			end
+		end
+	end
+
 	return {
 		ok = true,
 		state = snap.state,
@@ -434,6 +597,376 @@ function handler.expect(harness, args)
 		speed_factor = snap.speed_factor,
 		paused = snap.paused,
 		connected_count = snap.connected_count
+	}
+end
+
+--- Phase 2 测试辅助命令
+function handler.test_quiet(harness, args)
+	if not harness.autoplay then
+		harness.autoplay = {
+			auto_click = false,
+			send_next_wave = false,
+			force_boss = false,
+			next_click_ts = 0,
+			spell_id = nil,
+			stats = {
+				towers_built = 0,
+				auto_clicks = 0,
+				auto_hires = 0,
+				spell_casts = 0
+			}
+		}
+	end
+
+	harness.autoplay.send_next_wave = false
+	harness.autoplay.force_boss = false
+	harness.autoplay.auto_click = false
+
+	return {
+		quiet = true
+	}
+end
+
+function handler.test_dismiss_ui(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local gui = game.game_gui
+
+	if gui and gui.notiview and not gui.notiview.hidden then
+		gui.notiview.show_next = nil
+		gui.notiview:hide()
+		gui.notiview.hidden = true
+		gui.notiview:remove_children()
+	end
+
+	if gui and gui.overlay then
+		gui.overlay:hide()
+	end
+
+	if gui and gui.enable_keys then
+		gui:enable_keys()
+	end
+
+	if not game.store.game_outcome then
+		game.store.paused = false
+	end
+
+	return {
+		dismissed = true,
+		paused = game.store.paused
+	}
+end
+
+function handler.test_send_wave(harness, args)
+	local game = require("dove_modules.test.util").require_game(harness)
+	game.store.send_next_wave = true
+
+	return {
+		send_next_wave = true
+	}
+end
+
+function handler.test_stop_waves(harness, args)
+	local game = require("dove_modules.test.util").require_game(harness)
+	local store = game.store
+
+	store.wave_spawn_thread = nil
+	store.wave_spawn_co = nil
+	store.waves_active = {}
+	store.manual_wave_cos = nil
+	store.send_next_wave = false
+	store.force_next_wave = false
+	store.waves_finished = false
+	store.wave_group_number = 0
+	store.next_wave_group_ready = nil
+
+	return {
+		stopped = true
+	}
+end
+
+function handler.test_clear_enemies(harness, args)
+	local game = require("dove_modules.test.util").require_game(harness)
+	local store = game.store
+	local count = 0
+
+	for _, e in ipairs(list_enemies(store)) do
+		simulation:queue_remove_entity(e)
+		count = count + 1
+	end
+
+	store.pending_inserts = {}
+
+	return {
+		removed = count
+	}
+end
+
+function handler.test_spawn_enemy(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local store = game.store
+	local E = require("entity_db")
+	local P = require("path_db")
+	local template = args.template or "enemy_bandit"
+	local e = E:create_entity(template)
+
+	if not e then
+		error("enemy template not found: " .. tostring(template))
+	end
+
+	local pi = tonumber(args.pi) or 1
+	local spi = tonumber(args.spi) or 1
+	local ni = tonumber(args.ni) or P:get_start_node(pi)
+
+	e.nav_path.pi = pi
+	e.nav_path.spi = spi
+	e.nav_path.ni = ni
+
+	local pos = P:node_pos(pi, spi, ni)
+
+	if pos and e.pos then
+		e.pos.x, e.pos.y = pos.x, pos.y
+	end
+
+	if args.hp ~= nil then
+		e.health.hp = tonumber(args.hp)
+	end
+
+	if args.hp_max ~= nil then
+		e.health.hp_max = tonumber(args.hp_max)
+	end
+
+	if args.hp ~= nil or args.hp_max ~= nil then
+		e.health.patched = true
+	end
+
+	if args.spawn_data ~= nil then
+		e.spawn_data = args.spawn_data
+	end
+
+	simulation:queue_insert_entity(e)
+
+	return enemy_to_info(e)
+end
+
+function handler.test_move_enemies_to_goal(harness, args)
+	local game = require("dove_modules.test.util").require_game(harness)
+	local store = game.store
+	local P = require("path_db")
+	local moved = 0
+
+	for _, e in ipairs(list_enemies(store)) do
+		if e.nav_path and e.enemy and e.enemy.remove_at_goal_line ~= false then
+			local pi = e.nav_path.pi
+			local end_node = P.path_end_node[pi] or #P.paths[pi]
+			e.nav_path.ni = end_node
+			moved = moved + 1
+		end
+	end
+
+	return {
+		moved = moved
+	}
+end
+
+function handler.test_enemy_info(harness, args)
+	local game = harness:get_game()
+	local store = game and game.store
+	local enemies = {}
+
+	if store then
+		for _, e in ipairs(list_enemies(store)) do
+			enemies[#enemies + 1] = enemy_to_info(e)
+		end
+	end
+
+	local snap = coop.get_room_state()
+
+	return {
+		enemy_count = #enemies,
+		enemies = enemies,
+		gold = store and store.player_gold or nil,
+		lives = store and store.lives or nil,
+		wave_group_number = store and store.wave_group_number or nil,
+		wave_group_total = store and store.wave_group_total or nil,
+		waves_finished = store and store.waves_finished or nil,
+		next_wave_ready = store and store.next_wave_group_ready ~= nil or false,
+		victory = store and store.game_outcome and store.game_outcome.victory or nil,
+		in_flight_count = snap.in_flight_count,
+		in_flight_leaks = snap.in_flight_leaks,
+		seat_alive = snap.seat_alive,
+		seat_reported = snap.seat_reported
+	}
+end
+
+function handler.test_set_lives(harness, args)
+	local ok, err = coop.host_set_lives(args.n or args.lives)
+
+	if not ok then
+		error("coop_test_set_lives failed: " .. tostring(err))
+	end
+
+	return {
+		lives = tonumber(args.n or args.lives)
+	}
+end
+
+function handler.test_reset_outcome(harness, args)
+	local game = require("dove_modules.test.util").require_game(harness)
+	local store = game.store
+
+	store.game_outcome = nil
+	store.paused = false
+
+	if args.lives ~= nil then
+		store.lives = tonumber(args.lives)
+	end
+
+	if args.reset_waves then
+		store.waves_finished = false
+
+		if store.level then
+			store.level.run_complete = false
+		end
+
+		store.wave_group_number = 0
+		store.next_wave_group_ready = nil
+	end
+
+	return {
+		reset = true
+	}
+end
+
+function handler.wait_enemy(harness, args)
+	local json = require("lib.json")
+	local util = require("dove_modules.test.util")
+	local deadline = love.timer.getTime() + (tonumber(args.timeout_ms) or 15000) / 1000
+
+	while true do
+		harness:step_once()
+
+		local game = util.require_game(harness)
+		local found = nil
+
+		for _, e in ipairs(list_enemies(game.store)) do
+			if enemy_matches(e, args) then
+				found = e
+
+				break
+			end
+		end
+
+		if found then
+			return {
+				met = true,
+				enemy = enemy_to_info(found)
+			}
+		end
+
+		if love.timer.getTime() >= deadline then
+			error("coop_wait_enemy timeout: " .. json.encode(args))
+		end
+
+		love.timer.sleep(0.001)
+	end
+end
+
+function handler.expect_enemy(harness, args)
+	local json = require("lib.json")
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local found = nil
+
+	for _, e in ipairs(list_enemies(game.store)) do
+		if enemy_matches(e, args) then
+			found = e
+
+			break
+		end
+	end
+
+	if not found then
+		error("coop_expect_enemy not found: " .. json.encode(args))
+	end
+
+	return {
+		ok = true,
+		enemy = enemy_to_info(found)
+	}
+end
+
+function handler.test_victory_gate(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local store = game.store
+
+	if not coop.is_host() then
+		error("victory_gate is host only")
+	end
+
+	store.game_outcome = nil
+	store.waves_finished = true
+
+	if store.level then
+		store.level.run_complete = true
+	end
+
+	-- 先挂一个在途漏怪，保证等待客户端状态期间不会提前判胜
+	coop.debug_add_in_flight("test:guard")
+
+	local deadline = love.timer.getTime() + 10
+
+	while true do
+		harness:step_once()
+
+		local snap = coop.get_room_state()
+		local all_zero = snap.seat_reported[1] and snap.seat_reported[2] and snap.seat_reported[3] and not snap.seat_alive[1] and not snap.seat_alive[2] and not snap.seat_alive[3]
+
+		if all_zero then
+			break
+		end
+
+		if love.timer.getTime() >= deadline then
+			error("victory_gate timeout waiting for seat reports")
+		end
+
+		love.timer.sleep(0.001)
+	end
+
+	if store.game_outcome ~= nil then
+		error("victory declared while leak in flight")
+	end
+
+	local pump_until = love.timer.getTime() + 0.35
+
+	while love.timer.getTime() < pump_until do
+		harness:step_once()
+		love.timer.sleep(0.001)
+	end
+
+	if store.game_outcome ~= nil then
+		error("victory declared while leak in flight (after pump)")
+	end
+
+	coop.debug_remove_in_flight("test:guard")
+
+	local deadline2 = love.timer.getTime() + 5
+
+	while not (store.game_outcome and store.game_outcome.victory == true) do
+		harness:step_once()
+
+		if love.timer.getTime() >= deadline2 then
+			error("victory not declared after in-flight leaks cleared")
+		end
+
+		love.timer.sleep(0.001)
+	end
+
+	return {
+		in_flight_blocked = true,
+		victory = true
 	}
 end
 

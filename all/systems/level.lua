@@ -317,7 +317,7 @@ function level:on_update(dt, ts, store)
 				slot.last_victory = nil
 				storage:save_slot(slot, nil, true)
 			end
-		elseif store.level.run_complete and store.waves_finished and not LU.has_alive_enemies(store) then
+		elseif store.level.run_complete and store.waves_finished and not LU.has_alive_enemies(store) and (not coop.is_active() or (coop.is_host() and coop.can_host_victory(store))) then
 			if configer.criket() and configer.criket().on then
 				local stars = 3
 
@@ -339,6 +339,11 @@ function level:on_update(dt, ts, store)
 				}
 
 				save_custom_victory(store, stars)
+
+				if coop.is_active() and coop.is_host() then
+					coop.broadcast_victory(store)
+				end
+
 				signal.emit("game-victory", store)
 				signal.emit("game-victory-after", store)
 
@@ -377,6 +382,10 @@ function level:on_update(dt, ts, store)
 					unlock_towers = store.level.unlock_towers
 				}
 				storage:save_slot(slot, nil, true)
+			end
+
+			if coop.is_active() and coop.is_host() then
+				coop.broadcast_victory(store)
 			end
 
 			signal.emit("game-victory", store)

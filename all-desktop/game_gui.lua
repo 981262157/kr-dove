@@ -1679,6 +1679,10 @@ function game_gui:defeat()
 end
 
 function game_gui:victory()
+	if not self.game.store.game_outcome then
+		return
+	end
+
 	if self.pauseview and not self.pauseview.hidden then
 		self.pauseview:hide()
 	end
@@ -3502,6 +3506,7 @@ function HudCountersView:initialize(level_mode)
 	self.lbl_lives_value = -1
 	self.lbl_gold_value = -1
 	self.lbl_wave_value = -1
+	self.lbl_wave_ready = false
 end
 
 function HudCountersView:update(dt)
@@ -3525,13 +3530,20 @@ function HudCountersView:update(dt)
 		wave_value = store.enemy_count
 	end
 
-	if wave_value ~= self.lbl_wave_value then
+	local wave_ready = store.next_wave_group_ready ~= nil
+
+	if wave_value ~= self.lbl_wave_value or (coop.is_active() and wave_ready ~= self.lbl_wave_ready) then
 		self.lbl_wave_value = wave_value
+		self.lbl_wave_ready = wave_ready
 
 		if configer.criket().on then
 			self.lbl_wave.text = string.format("%3d*%.2f", wave_value, configer.config().enabled and configer.config().enemy_health_multiplier or 1)
 		else
 			self.lbl_wave.text = string.format(_("MENU_HUD_WAVES"), wave_value, store.wave_group_total)
+
+			if coop.is_active() and not coop.is_host() and wave_ready then
+				self.lbl_wave.text = self.lbl_wave.text .. " >"
+			end
 		end
 		self.lbl_wave:update_cache()
 	end
@@ -9752,6 +9764,10 @@ function WaveFlag:initialize(flying, duration, report, path_index, world_pos)
 end
 
 function WaveFlag:on_click()
+	if coop.is_active() and not coop.is_host() then
+		return
+	end
+
 	if IS_ANDROID then
 		if not self._android_checked then
 			self._android_checked = true

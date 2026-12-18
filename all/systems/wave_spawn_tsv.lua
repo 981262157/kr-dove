@@ -13,6 +13,7 @@ local configer = require("dove_modules.configer")
 local log = require("lib.klua.log"):new("systems")
 local WU = require("all.wave_utils")
 local coop = require("coop.session")
+local coop_relay = require("coop.relay")
 
 wave_spawn_tsv.name = "wave_spawn_tsv"
 wave_spawn_tsv.cmd_fns = {}
@@ -135,10 +136,12 @@ function wave_spawn_tsv.cmd_fns.spawn(store, cmd, wave_name)
 				store.current_spawn_idx = store.current_spawn_idx + 1
 
 				local path = P.paths[o.pi]
+				local spi = o.spi == "*" and math.random(#path) or o.spi
 
 				e.nav_path.pi = o.pi
-				e.nav_path.spi = o.spi == "*" and math.random(#path) or o.spi
+				e.nav_path.spi = spi
 				e.nav_path.ni = P:get_start_node(o.pi)
+				coop_relay.attach_origin_path(e, o.pi, spi)
 
 				simulation:queue_insert_entity(e)
 			else

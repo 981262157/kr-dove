@@ -8,6 +8,8 @@ local U = require("utils")
 local LU = require("level_utils")
 local perf = require("dove_modules.perf.perf")
 local GENS = require("generations.registry")
+local coop = require("coop.session")
+local coop_relay = require("coop.relay")
 
 function enemy:init(store)
 	local storage = require("all.storage")
@@ -42,6 +44,11 @@ end
 
 function enemy:on_insert_unconditional(entity, store)
 	if entity.enemy then
+		-- 联机：记录不可变原始出怪口（召唤/分裂等未显式设置时沿 path_db 反向追溯）
+		if entity.nav_path then
+			coop_relay.ensure_origin_path(entity)
+		end
+
 		-- enemy insert chores
 		store.enemies[entity.id] = entity
 		if not entity.health.patched then
@@ -140,18 +147,44 @@ function enemy:on_update(dt, ts, store)
 		local end_node = P.path_end_node[pi] or #P.paths[pi]
 
 		if end_node <= node_index and not P.path_connections[pi] and e.enemy.remove_at_goal_line then
-			local handlers = store.event_handlers and store.event_handlers[SYSTEM_EVENT_ENEMY_REACHED_GOAL]
+			if coop.is_active() and coop.get_local_seat() and coop.get_local_seat() > 0 then
+				if not e._coop_leaked then
+					local seat = coop.get_local_seat()
 
-			if handlers then
-				for _, ev in pairs(handlers) do
-					ev.on_event(store.entities[ev.entity_id], store, ev.name, e)
+					if seat == 3 then
+						local handlers = store.event_handlers and store.event_handlers[SYSTEM_EVENT_ENEMY_REACHED_GOAL]
+
+						if handlers then
+							for _, ev in pairs(handlers) do
+								ev.on_event(store.entities[ev.entity_id], store, ev.name, e)
+							end
+						end
+
+						signal.emit("enemy-reached-goal", e)
+						store.lives = km.clamp(-1000000, 1000000, store.lives - e.enemy.lives_cost)
+						coop.send_lives_spend(store.lives, e.enemy.lives_cost or 0)
+						-- 严禁终点加钱
+						e._coop_leaked = true
+						simulation:queue_remove_entity(e)
+					else
+						-- P1/P2 漏怪：禁止终点加钱，打包残血经 Host 路由传递下家
+						coop_relay.forward_leaked_enemy(store, e)
+					end
 				end
-			end
+			else
+				local handlers = store.event_handlers and store.event_handlers[SYSTEM_EVENT_ENEMY_REACHED_GOAL]
 
-			signal.emit("enemy-reached-goal", e)
-			store.lives = km.clamp(-1000000, 1000000, store.lives - e.enemy.lives_cost)
-			store.player_gold = store.player_gold + e.enemy.gold
-			simulation:queue_remove_entity(e)
+				if handlers then
+					for _, ev in pairs(handlers) do
+						ev.on_event(store.entities[ev.entity_id], store, ev.name, e)
+					end
+				end
+
+				signal.emit("enemy-reached-goal", e)
+				store.lives = km.clamp(-1000000, 1000000, store.lives - e.enemy.lives_cost)
+				store.player_gold = store.player_gold + e.enemy.gold
+				simulation:queue_remove_entity(e)
+			end
 		end
 	end
 
