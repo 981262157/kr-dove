@@ -24,6 +24,7 @@ local HEROES = require("heroes.registry")
 local GENS = require("generations.registry")
 local configer = require("dove_modules.configer")
 local network = require("dove_modules.network")
+local coop = require("coop.session")
 
 local function replace_locale(list, locale)
 	local out = {}
@@ -648,6 +649,17 @@ function director:queue_load_item_named(name)
 
 		local args = self.next_item_args
 
+		if coop.is_active() and coop.is_host() and coop.get_state() == coop.STATE_LOBBY and args.gen_id then
+			coop.set_match_config({
+				gen_id = args.gen_id,
+				level_idx = args.level_idx,
+				level_mode = args.level_mode,
+				level_difficulty = args.level_difficulty
+			})
+		end
+
+		coop.on_game_queued()
+
 		game.store = {}
 		if args.custom_map_root then
 			_G.CUSTOM_MAP_ROOT = args.custom_map_root
@@ -758,11 +770,34 @@ function director:queue_load_item_named(name)
 			end
 
 		else
+			local selected_heroes = {}
+			local seen_heroes = {}
+
+			local function add_hero(name)
+				if type(name) == "string" and name ~= "" and not seen_heroes[name] then
+					seen_heroes[name] = true
+					selected_heroes[#selected_heroes + 1] = name
+				end
+			end
+
 			if slot.heroes.selected then
+				for i = 1, #slot.heroes.selected do
+					add_hero(slot.heroes.selected[i])
+				end
+			end
+
+			-- 联机模式：预加载三名玩家所选的全部英雄资源
+			if coop.is_active() then
+				for _, hero in ipairs(coop.get_all_heroes()) do
+					add_hero(hero)
+				end
+			end
+
+			if #selected_heroes > 0 then
 				local hero_textures = {}
 				local hero_sounds = {}
-				for i = 1, #slot.heroes.selected do
-					local hero = slot.heroes.selected[i]
+				for i = 1, #selected_heroes do
+					local hero = selected_heroes[i]
 					local module = HEROES:get(hero)
 
 					if module then
@@ -779,10 +814,8 @@ function director:queue_load_item_named(name)
 					end
 				end
 
-				if #slot.heroes.selected > 0 then
-					self:load_texture_groups(hero_textures, self.params.texture_size, game.ref_res, true, "game")
-					self:load_sound_groups(hero_sounds)
-				end
+				self:load_texture_groups(hero_textures, self.params.texture_size, game.ref_res, true, "game")
+				self:load_sound_groups(hero_sounds)
 			end
 		end
 
@@ -877,6 +910,7 @@ end
 
 function director:update(dt)
 	local updated = false
+	coop.update(dt)
 	S:update(dt)
 
 	-- 更新活跃的 item

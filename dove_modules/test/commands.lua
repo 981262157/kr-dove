@@ -6,6 +6,7 @@ local game = require("dove_modules.test.handlers.game")
 local input = require("dove_modules.test.handlers.input")
 local plugin = require("dove_modules.test.handlers.plugin")
 local autoplay = require("dove_modules.test.handlers.autoplay")
+local coop = require("dove_modules.test.handlers.coop")
 local commands = {
 	map = {
 		-- 会话 / 时间
@@ -88,7 +89,21 @@ local commands = {
 		plugins_load_all = plugin.plugins_load_all,
 		plugin_load = plugin.plugin_load,
 		plugin_level_test = plugin.plugin_level_test,
-		open_custom_level = plugin.open_custom_level
+		open_custom_level = plugin.open_custom_level,
+		-- 联机协作
+		coop_host = coop.host,
+		coop_join = coop.join,
+		coop_set_config = coop.set_config,
+		coop_set_hero = coop.set_hero,
+		coop_start = coop.start,
+		coop_status = coop.status,
+		coop_wait = coop.wait,
+		coop_close = coop.close,
+		coop_set_speed = coop.set_speed,
+		coop_assert_locked = coop.assert_locked,
+		coop_set_paused = coop.set_paused,
+		coop_press_cheats = coop.press_cheats,
+		coop_expect = coop.expect
 	}
 }
 

@@ -17,6 +17,7 @@ local U = require("utils")
 local W = require("wave_db")
 local configer = require("dove_modules.configer")
 local WU = require("all.wave_utils")
+local coop = require("coop.session")
 local log = require("lib.klua.log"):new("systems")
 
 local fts = U.fts
@@ -98,6 +99,16 @@ end
 
 function wave_spawn:init(store)
 	if W.format ~= "lua" then
+		return false
+	end
+
+	if coop.is_active() and coop.get_local_seat() ~= 1 then
+		store.wave_group_number = 0
+		store.waves_finished = false
+		store.send_next_wave = false
+		store.force_next_wave = false
+		store.wave_group_total = W.groups_count and W:groups_count() or 0
+
 		return false
 	end
 	store.wave_group_number = 0

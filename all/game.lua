@@ -24,6 +24,7 @@ local bit = require("bit")
 local storage = require("all.storage")
 local adaptive_fps = require("dove_modules.perf.adaptive_fps")
 local time_rewind = require("dove_modules.time_rewind")
+local coop = require("coop.session")
 
 require("all.constants")
 
@@ -393,6 +394,7 @@ local function game_init_impl(self, screen_w, screen_h, done_callback, on_step_d
 	self.simulation = simulation
 	self.progress = 1
 	self:init_debug()
+	coop.on_game_start(self.store)
 	signal.emit("game-start", self.store)
 end
 
@@ -578,6 +580,11 @@ function game:update(dt)
 end
 
 function game:keypressed(key, isrepeat)
+	if coop.is_active() then
+		-- 联机模式禁用单机时间回溯与调试作弊热键
+		return self.game_gui:keypressed(key, isrepeat)
+	end
+
 	if time_rewind:keypressed(self, key, isrepeat) then
 		return true
 	end
@@ -723,6 +730,22 @@ end
 
 function game:draw()
 	self:draw_game()
+
+	if coop.is_active() then
+		pcall(function()
+			local lines = coop.get_room_summary_lines()
+
+			love.graphics.push()
+			love.graphics.origin()
+			love.graphics.setColor(1, 1, 1, 0.85)
+
+			for i = 1, #lines do
+				love.graphics.print(lines[i], 8, 8 + (i - 1) * 16)
+			end
+
+			love.graphics.pop()
+		end)
+	end
 end
 
 if DEBUG then

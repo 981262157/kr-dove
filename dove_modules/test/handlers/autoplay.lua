@@ -438,8 +438,13 @@ function autoplay.step_game(harness)
 	local game = util.require_game(harness)
 	local store = game.store
 	local state = ensure_state(harness)
+	local coop = require("coop.session")
 
-	store.paused = false
+	coop.update(TICK_LENGTH)
+
+	if not coop.is_active() then
+		store.paused = false
+	end
 
 	if state.send_next_wave and store.next_wave_group_ready and not store.send_next_wave and not LU.has_alive_enemies(store) then
 		store.send_next_wave = true

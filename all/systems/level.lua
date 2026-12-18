@@ -25,6 +25,7 @@ local random = math.random
 
 local EXO = require("all.exoskeleton")
 local configer = require("dove_modules.configer")
+local coop = require("coop.session")
 
 local CUSTOM_SLOT = "custom_slot.lua"
 
@@ -131,6 +132,17 @@ function level:init_coroutined(store)
 	coroutine.yield()
 
 	store.selected_hero = slot.heroes.selected
+
+	-- 联机模式：本地玩家使用自己的英雄；应用房主锁定的开局配置并预加载全员英雄模板
+	if coop.is_active() and coop.has_locked_match_config() then
+		local local_heroes = coop.get_local_heroes()
+
+		if local_heroes and #local_heroes > 0 then
+			store.selected_hero = local_heroes
+		end
+
+		coop.apply_locked_match_config(coop.get_locked_config(), coop.get_all_heroes())
+	end
 
 	-- 英雄模板在 UP patch 前注册，保证英雄弹道能吃到法师科技
 	for _, name in ipairs(store.selected_hero or {}) do

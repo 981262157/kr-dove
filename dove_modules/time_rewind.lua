@@ -594,6 +594,10 @@ end
 
 --- 处理回溯面板的热键；返回 true 表示这一下按键已经被吞掉
 function time_rewind:keypressed(game, key, isrepeat)
+	if require("coop.session").is_active() then
+		return true
+	end
+
 	-- 重演派发进来的按键走正常逻辑；玩家在回溯期间的按键则全部吞掉
 	-- （否则重演期间一个 t 就会把面板盖在进度画面上）
 	if replaying then
@@ -628,6 +632,10 @@ function time_rewind:keypressed(game, key, isrepeat)
 end
 
 function time_rewind:toggle(game_gui)
+	if require("coop.session").is_active() then
+		return
+	end
+
 	if self.panel_open then
 		self:close(game_gui)
 

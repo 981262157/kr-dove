@@ -29,6 +29,7 @@ local GENS = require("generations.registry")
 local RLU = require("all.rally_utils")
 local TU = require("all.tower_utils")
 local configer = require("dove_modules.configer")
+local coop = require("coop.session")
 
 local V = require("lib.klua.vector")
 local v = V.v
@@ -950,6 +951,14 @@ function game_gui:toggle_reinforce_mode()
 end
 
 function game_gui:change_speed_factor(factor)
+	if coop.is_active() and not self._coop_remote_update then
+		if coop.is_host() then
+			coop.host_set_speed(factor)
+		end
+
+		return
+	end
+
 	self.game.simulation.store.speed_factor = factor
 	local adaptive_fps = require("dove_modules.perf.adaptive_fps")
 	adaptive_fps:set_fps(adaptive_fps.fps)
@@ -966,6 +975,8 @@ function game_gui:keypressed(key, isrepeat)
 		return
 	end
 
+	local coop_active = coop.is_active()
+
 	if key == KEYPRESS_ESCAPE then
 		if not self.notiview.hidden then
 			self.notiview:hide()
@@ -979,7 +990,7 @@ function game_gui:keypressed(key, isrepeat)
 			self.pauseview:hide()
 		elseif self.selected_entity or self.mode ~= GUI_MODE_IDLE then
 			self:deselect_all()
-		elseif not self.keys_disabled then
+		elseif not self.keys_disabled and (not coop_active or coop.is_host()) then
 			self.pauseview:show()
 		end
 	end
@@ -1073,7 +1084,7 @@ function game_gui:keypressed(key, isrepeat)
 		self:change_speed_factor(self.game.simulation.store.speed_factor * 2)
 	elseif ks.normal == key then
 		self:change_speed_factor(1)
-	elseif ks.next_wave == key then
+	elseif ks.next_wave == key and (not coop_active or coop.is_host()) then
 		if game_gui.game.store.next_wave_group_ready then
 			game_gui.game.store.send_next_wave = true
 			time_rewind:record_decision(RK.next_wave, game_gui.game.store.tick_ts)
@@ -1114,18 +1125,18 @@ function game_gui:keypressed(key, isrepeat)
 		else
 			self.heromenu:hide()
 		end
-	elseif ks.force_next_wave == key then
+	elseif ks.force_next_wave == key and not coop_active then
 		game_gui.game.store.force_next_wave = true
 		time_rewind:record_decision(RK.force_next_wave, game_gui.game.store.tick_ts)
-	elseif ks.wealthy == key then
+	elseif ks.wealthy == key and not coop_active then
 		game_gui.game.store.player_gold = game_gui.game.store.player_gold + 99999
 		time_rewind:record_decision(RK.cheat_gold, game_gui.game.store.tick_ts, 99999)
-	elseif ks.healthy == key then
+	elseif ks.healthy == key and not coop_active then
 		game_gui.game.store.lives = game_gui.game.store.lives + 100
 		time_rewind:record_decision(RK.cheat_lives, game_gui.game.store.tick_ts, 100)
 	elseif configer.ui_settings().perf_enabled and ks.fps == key then
 		require("dove_modules.perf.perf_ui").toggle()
-	elseif ks.random_towers == key then
+	elseif ks.random_towers == key and not coop_active then
 		game_gui:build_random_towers()
 	elseif ks.restart == key and configer.criket().on then
 		game_gui:restart_game()
@@ -3732,6 +3743,10 @@ function PauseView:initialize()
 		btn_wealthy.pos.x = left_x
 		btn_wealthy.pos.y = button_height
 		function btn_wealthy.on_click()
+			if coop.is_active() then
+				return
+			end
+
 			S:queue("GUIButtonCommon")
 			game_gui.game.store.player_gold = game_gui.game.store.player_gold + 99999
 			time_rewind:record_decision(RK.cheat_gold, game_gui.game.store.tick_ts, 99999)
@@ -3744,6 +3759,10 @@ function PauseView:initialize()
 		btn_healthy.pos.x = left_x
 		btn_healthy.pos.y = button_height
 		function btn_healthy.on_click()
+			if coop.is_active() then
+				return
+			end
+
 			S:queue("GUIButtonCommon")
 			game_gui.game.store.lives = game_gui.game.store.lives + 100
 			time_rewind:record_decision(RK.cheat_lives, game_gui.game.store.tick_ts, 100)
@@ -3771,6 +3790,10 @@ function PauseView:initialize()
 		btn_force_wave.pos.x = right_x
 		btn_force_wave.pos.y = button_height
 		function btn_force_wave.on_click()
+			if coop.is_active() then
+				return
+			end
+
 			S:queue("GUIButtonCommon")
 			game_gui.game.store.force_next_wave = true
 			time_rewind:record_decision(RK.force_next_wave, game_gui.game.store.tick_ts)
@@ -3798,6 +3821,10 @@ function PauseView:initialize()
 		btn_time_rewind.pos.x = right_x
 		btn_time_rewind.pos.y = button_height
 		function btn_time_rewind.on_click()
+			if coop.is_active() then
+				return
+			end
+
 			S:queue("GUIButtonCommon")
 			time_rewind:toggle(game_gui)
 		end
@@ -3914,6 +3941,10 @@ function PauseView:show()
 
 	game_gui.game.store.paused = true
 
+	if coop.is_active() and coop.is_host() then
+		coop.host_set_paused(true)
+	end
+
 	game_gui.overlay:show()
 
 	self.pos.y = game_gui.sh * 0.5 - 50
@@ -3943,6 +3974,10 @@ function PauseView:hide()
 	S:resume()
 
 	game_gui.game.store.paused = false
+
+	if coop.is_active() and coop.is_host() then
+		coop.host_set_paused(false)
+	end
 
 	game_gui.overlay:hide()
 

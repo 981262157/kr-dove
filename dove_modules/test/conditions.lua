@@ -41,6 +41,48 @@ conditions.conditions = {
 
 		return store ~= nil and not LU.has_alive_enemies(store)
 	end,
+	coop_state = function(harness, args)
+		local coop = require("coop.session")
+
+		return coop.get_state() == (args.state or "LOBBY")
+	end,
+	coop_seats_connected = function(harness, args)
+		local coop = require("coop.session")
+		local snap = coop.get_room_state()
+
+		return snap.connected_count >= (tonumber(args.count) or 3)
+	end,
+	coop_in_game = function(harness, args)
+		local coop = require("coop.session")
+
+		return coop.get_state() == "IN_GAME" and harness:get_game() ~= nil
+	end,
+	coop_sync = function(harness, args)
+		local coop = require("coop.session")
+		local snap = coop.get_room_state()
+
+		if args.speed ~= nil and snap.speed_factor ~= tonumber(args.speed) then
+			return false
+		end
+
+		if args.paused ~= nil and snap.paused ~= (args.paused == true) then
+			return false
+		end
+
+		local game = harness:get_game()
+
+		if game then
+			if args.speed ~= nil and game.store.speed_factor ~= tonumber(args.speed) then
+				return false
+			end
+
+			if args.paused ~= nil and game.store.paused ~= (args.paused == true) then
+				return false
+			end
+		end
+
+		return true
+	end,
 	next_wave_ready = function(harness)
 		local store = store_of(harness)
 
