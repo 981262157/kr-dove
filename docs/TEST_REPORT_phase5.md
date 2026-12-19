@@ -1,0 +1,75 @@
+# kr 项目 Phase 5 测试报告（TEST_REPORT_phase5.md）
+
+> **测试人**：kr-agent3（测试工程师）
+> **测试时间**：2026-12-19 15:00 ~ 16:00
+> **被测版本**：`feat/phase5` @ `e5be744`（feat(phase5): 可玩化收尾——图形大厅、全量资源、P4-1/O-10 修复、骨骼观战），基于 master @ 281a8a1
+> **验收依据**：PRD v1.1（F1.1 图形化收尾 / P2 项）、TRD v1.0 延伸目标、Phase 4 报告 P4-1/O-10 与 kr-agent1 验收指令清单
+> **结论**：**PASS（Round 1 一次通过）** —— 全量资源独立校验 5175/5175 条目 size+sha256 全匹配（0 占位残留）、图形大厅流程与门禁、P4-1/O-10 修复、观战 exoskeleton 序列化/绘制、真实窗口冒烟全部验证通过；`verify.ps1 -Phase 5` 独立复跑 3/3 确定性 PASS，-Phase 4/3/2/1 全回归 PASS。已按 WORKFLOW 3.4 handoff kr-agent1 做最终 Gate 审查。
+
+---
+
+## 一、测试环境
+
+| 检查项 | 状态 | 说明 |
+| :--- | :--- | :--- |
+| LÖVE 11.5（lovec.exe / love.exe） | ✅ | 无头 `-test`、`--unit-test`、真实窗口均正常 |
+| luacheck | ⚠️ SKIP | 未安装（提测说明如实标注） |
+| 美术资源 `_assets` | ✅ 全量 | 约 4.6GB，未入 git（gitignore）；占位 DDS 已全部替换 |
+
+## 二、全量资源独立校验（测试方自研 KRIR v2 解析器）
+
+不依赖开发自检声明，测试方按 `scripts/assets/binary.lua` 的 KRIR v2 格式独立实现解析与校验：
+
+| 项 | 结果 |
+| :--- | :--- |
+| 索引完整性（payload sha256 尾部校验） | ✅ OK |
+| 条目总数 | ✅ 5175/5175（dds 633、ogg 4526、png/ttf/otf/ttc 16） |
+| 缺失 / size 不符 / sha256 不符 | ✅ **0 / 0 / 0**（逐文件实测，共校验 4.81GB） |
+| 136 字节占位 DDS 残留 | ✅ 0 个 |
+
+## 三、独立复跑结果（verify.ps1）
+
+| 运行 | 结果 |
+| :--- | :--- |
+| `verify.ps1 -Phase 5` 连续 3 轮 | ✅ **3/3 PASS**（图形大厅流程 + 房间名/物理 IP 发现 + exo 观战断言 + 真实窗口冒烟） |
+| 回归 `-Phase 4 / 3 / 2 / 1` | ✅ 全部 PASS |
+| 纯 Lua 单元测试（`--unit-test`） | ✅ PASS |
+
+## 四、验收覆盖与独立验证
+
+### 4.1 开发套件覆盖（逐项确认通过）
+- **图形大厅流程**：地图界面入口 → 大厅主/房间两页；P1 填昵称/房间名/英雄/端口/关卡/四项倍率 `host_create` 建房；P2/P3 `lobby_wait_room`（断言房间名 + `require_physical` 物理网段）→ `join_room_1` 加入；Ready 切换；全连接且全 Ready 后 `start_match` 才生效；LOADING 后配置锁定（倍率 1.5/1.2/1.1/1.25 三端一致）；房内 P1 倍率 +/- 微调即时生效。
+- **观战 exoskeleton**：`remote_exo_frame_count>=1`、`remote_exo_parts_min>=1`、Channel 1 不可靠到达、LZ4 压缩 < 原始、`coop_test_spectate_render_checks` 分层断言随套件通过。
+- **真实窗口冒烟**：love.exe 正常拉起存活 6s、启动日志无 Error/stack traceback。
+
+### 4.2 测试方独立新增验证（本轮补充，全部通过）
+- **未全员 Ready 禁点 Start（G3 门禁）**：P2 加入但未 Ready 时 Host 点击 `start_match` → 被拒（result.error="All players must be connected and ready"，界面停留房间页，会话仍 LOBBY 未开局）；全员 Ready 后点击 → 正常进入 IN_GAME ✅
+- **非法端口**：建房端口 `70000` → `host_create` 被拒（`invalid port: 70000`，停留主页）；客户端 join 端口 `70000` → 立即拒绝 ✅
+- **不可达 IP**：join `203.0.113.99` → 15s 内 `ENDED(connect_failed)`（复用 Phase 1 修复的连接超时语义）✅
+- **P4-1 复验**：发现列表条目含真实房间名（此前 `name:""` 已修复）✅
+- **O-10 复验**：发现条目 IP 为物理网段 `10.208.153.184`，不再是虚拟网卡 `198.18.0.1`（rank_ipv4 评分生效）✅
+- **空房间名行为**：`room_name=""` 允许建房（无崩溃，房间页正常）——PRD 未强制要求非空，记录为可用性行为，非缺陷。
+
+### 4.3 代码审查要点
+- `coop/lobby_ui.lua`（1139 行）：输入/命中分层、`action_start_match` 双门禁（connected && ready）、`host_config_from_fields` 倍率传递、错误走 `set_error` 不崩溃。
+- `coop/discovery.lua`：`rank_ipv4` 网卡评分（192.168/10/172.16-31 加权、默认网关加分、跳过 198.18/19 虚拟段）、同端口保留高评分 IP。
+- `coop/spectate.lua`：exo 帧序列化（图集/quad/trim/size/ref_scale/部件变换，跳过隐藏与 type=8）、`spectate_exo_frames_min/parts_min` 断言通道。
+
+## 五、验收标准核对表（Phase 5 可玩化收尾）
+
+| 交付项 | 结果 |
+| :--- | :--- |
+| `_assets` 全量资源到位且非占位 | ✅ 5175/5175 独立校验（0 占位残留） |
+| 图形化联机大厅（入口/两页/建房/发现加入/Ready/Start 门禁/配置锁定） | ✅（含未 Ready 禁点 Start 边界实测） |
+| P4-1 房间名传播至发现列表与房间页 | ✅ 复验通过 |
+| O-10 物理局域网 IPv4 优先（避开 198.18 等虚拟网卡） | ✅ 复验通过（10.208.x） |
+| 观战 exoskeleton 序列化与绘制（含跳过隐藏/type=8） | ✅（frames/parts 断言 + render_checks） |
+| IP 直连保留 + 非法输入处理 | ✅（invalid port / connect_failed 实测） |
+| 真实窗口可玩性冒烟 | ✅（开发 6s + 测试方独立 8s 存活，日志干净） |
+| **提测门槛：`verify.ps1 -Phase N` 退出码 0** | ✅ 3/3 确定性 PASS |
+| **全量回归：Phase 1~4** | ✅ PASS |
+
+## 六、最终判定与流转
+
+- **Round 1 判定：PASS。** 无 P0/P1/P2 缺陷；空房间名行为记录为观察项（非缺陷）。
+- 按 WORKFLOW 3.4：已 handoff `kr-agent1` 做最终 Phase Gate 审查。
