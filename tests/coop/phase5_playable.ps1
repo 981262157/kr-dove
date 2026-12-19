@@ -4,7 +4,7 @@
       1) 图形大厅 UI 流程（P1 建房/热键配置、UDP 自动发现房间 + 房间名传播 + 物理网卡 IP 筛选、
          P2/P3 一键加入/准备、房主开始进关）；
       2) 观战 exoskeleton 骨骼帧编码/渲染（hero_ashbite 骨骼部件序列化）；
-      3) 真实窗口启动冒烟（-skip_settings 直接绕过已移除的答题/更新页进入地图界面 + 截图确认）。
+      3) 真实窗口启动冒烟（-skip_settings -windowed 1280x720 直接绕过已移除的答题/更新页进入地图界面 + 截图确认）。
 #>
 param(
     [string]$LoveExe = $env:KR_LOVE_EXE
@@ -270,7 +270,7 @@ if (-not $failed) {
     $winExe = $resolvedLove
     $winPsi = New-Object System.Diagnostics.ProcessStartInfo
     $winPsi.FileName = $winExe
-    $winPsi.Arguments = '. -skip_settings'
+    $winPsi.Arguments = '. -skip_settings -windowed -width 1280 -height 720'
     $winPsi.WorkingDirectory = $RepoRoot
     $winPsi.UseShellExecute = $false
     $winPsi.RedirectStandardOutput = $true
@@ -344,7 +344,7 @@ if (-not $failed) {
         Write-Host "[FAIL] real window did not reach map screen ($shotDesc)" -ForegroundColor Red
         $failed = $true
     } else {
-        Write-Host "[PASS] real window bypassed quiz/update startup, reached map screen in 8s with clean log ($shotDesc)" -ForegroundColor Green
+        Write-Host "[PASS] real window (windowed 1280x720) bypassed quiz/update startup, reached map screen in 8s with clean log ($shotDesc)" -ForegroundColor Green
     }
 }
 

@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+### 修复：重排联机大厅与局内 HUD 动态布局（fix/lobby-ui-layout）（kr-agent2）
+- 根因：`coop/lobby_ui.lua` 使用写死的 21~28px 行高/控件高度并沿用地图界面的大字号绘制文本，中文/英文混排时行距小于字号导致多行重叠、控件挤压；`coop/ui.lua` HUD 同样写死 14/16/20px 间距。
+- `coop/lobby_ui.lua` 重排：
+  - 新增纯布局引擎 `lobby_ui.build_layout(input)` 与几何校验 `lobby_ui.validate_layout(layout)`，绘制/命中测试/视图模型共用同一份几何；使用独立 `msyh.ttc` UI 字体并按窗口尺寸选择字号（12~30px），所有间距以 `font:getHeight()` 动态计算：`line_height=1.6*fh`、`control_height=1.88*fh`、`row_gap=0.45*fh`，输入框/按钮文字按 `(h-fh)/2` 垂直居中，超宽文本按 UTF-8 安全省略号裁剪。
+  - 大厅主页：左列建房配置将 Port/UDP 合并一行、Level/Diff 合并一行并重新分配标签列宽/字段宽度；右列 IP 直连 + LAN 房间列表按可用高度限制显示数量；页面边距/双列间距/标题/状态行/页脚按钮组全部动态计算。
+  - 房间页：左列 3 席位行（动态行距 1.6fh）、英雄切换/准备按钮；右列房主配置（Level/Diff/Count/HP/DMG/SPD 独立行）或客户端只读配置摘要；页脚 Start Match/Leave Room/Close 右对齐排布不重叠。
+  - 响应式：按窗口尺寸计算面板/字号，内容超高自动逐级缩小字号（最小 10px）兜底，仍超出时支持鼠标滚轮与 PageUp/PageDown 滚动（`view.max_scroll/scroll_y`）；地图入口「3P Co-op Lobby」按钮同步按字体动态计算宽高与居中文本。
+- `coop/ui.lua` HUD 重排：新增 `ui.build_layout`/`ui.validate_layout`；摘要/观战横幅/Toast 按 `line_height=1.6*fh` 逐行排布；观战切换、100G 互转、分红比例按钮按文本测量宽度、`button_height=1.88*fh`、流式换行排布（窄窗口自动折行）；按钮/文本互不重叠，按钮文字居中且不截断溢出。
+- 附带修复启动资源队列死锁（验证真窗口时暴露）：`all/sound_db.lua`、`lib/klove/image_db.lua` 线程队列任务分发改用非阻塞 `supply`，并在收到 `DONE` 移除线程后 `break`，避免全量资源（422 个音频/图集任务）下主线程与加载线程互等导致进度卡在 100%/100%/50%；修复后 1280x720/1920x1080 真窗口 5s 内稳定进入地图。
+- 测试：
+  - 新增 `tests/unit/test_ui_layout.lua` 并加入 `tests/unit/runner.lua`：对 `1280x720`、`1707x1067`、`1920x1080`、`2560x1440`、高 DPI 2x 像素（2560x1440 @ 30px 字高）、小字号 1920x1080 @18px 覆盖大厅主页（含中英文长房间名/6 房间列表）、房主/客户端房间页与 HUD（3 摘要行 + 观战横幅 + Toast + 10 按钮），逐项断言 `validate_layout`：所有文本行距 >= 1.45*font_height（严格大于字号）、文本不超出 max_w、按钮/输入框/文本互不重叠、控件高 >= 1.5*font_height、不越界、标准分辨率无滚动溢出。
+  - `tests/coop/phase5_playable.ps1` 真窗口冒烟改为 `-windowed -width 1280 -height 720`（真实窗口截屏确认地图界面）；`scripts/verify.ps1 -Phase 5` 退出码 0；Phase 1~4 回归 PASS；`luacheck` 未安装 SKIP。
+  - 真实窗口截图（`-skip_settings -windowed` + 鼠标点开大厅/Create Room，保存并提交于 `docs/screenshots/`，同时在 `%TEMP%` 留存）：`docs/screenshots/lobby_main_1280x720.png`、`lobby_room_host_1280x720.png`、`lobby_main_1920x1080.png`、`lobby_room_host_1920x1080.png`；视觉确认中英文/控件清晰、零文字重叠、零裁剪。
+
 ### 修复：移除启动时作者说明/答题校验页（fix/remove-startup-quiz）（kr-agent2）
 - 根因：`main.lua` 启动链 `launcher -> must_read -> update_manager -> director` 中，`must_read` 即 Dove 原版首启“作者的话/必做选择题”校验页；本地无 `must_read.lua` 通过标记时会一直停在答题页，无法直接进入游戏。且本仓库含联机改动，`update_manager` 联网比对 `current_version_commit_hash.txt` 时可能按远端版本覆盖本地源码（验证过程中曾触发并将 `all/game.lua` 等回退为无联机版本，已全部还原），进一步阻碍正常启动。
 - 改动：`main.lua` 移除 `load_must_read()`、`load_update_manager()` 及启动 items 中的 `must_read`、`update_manager`；启动（设置页/跳过设置后）直接进入 `director` → 地图选关界面。保留设置页启动逻辑、存档槽读取、资源加载、三人联机大厅（地图右上入口与 `coop/*`）及 `-test` 测试宿主不变；未删除 `must_read`/`update_manager` 模块文件，仅从正常启动链摘除。

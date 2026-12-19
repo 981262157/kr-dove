@@ -3,6 +3,7 @@ package.path = "./?.lua;./?/init.lua;./tests/unit/?.lua;" .. package.path
 
 local test_files = {
     "tests/unit/test_economy_contract.lua",
+    "tests/unit/test_ui_layout.lua",
 }
 
 local passed, failed, skipped = 0, 0, 0

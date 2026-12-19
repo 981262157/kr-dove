@@ -633,8 +633,8 @@ function image_db:queue_load_done()
 
 		for j = #self.image_name_queue, 1, -1 do
 			local cin = self.threads[last_thread_used][2]
-			cin:push(self.image_name_queue[j])
-			cin:push(self.image_path_queue[j])
+			cin:supply(self.image_name_queue[j])
+			cin:supply(self.image_path_queue[j])
 			self.image_name_queue[j] = nil
 			self.image_path_queue[j] = nil
 
@@ -642,7 +642,7 @@ function image_db:queue_load_done()
 		end
 
 		for i = 1, thread_count do
-			self.threads[i][2]:push("QUIT")
+			self.threads[i][2]:supply("QUIT")
 		end
 	end
 
@@ -658,6 +658,8 @@ function image_db:queue_load_done()
 
 					if r1 == "DONE" then
 						table.remove(self.threads, i)
+
+						break
 					elseif r1 == "ERROR" then
 						log.error("Failed to load image file: %s. Error: %s", r3, r2)
 					elseif r1 == "OK" then

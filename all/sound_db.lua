@@ -297,7 +297,7 @@ function sound_db:queue_load_done()
 		for i = #self.load_file_queue, 1, -1 do
 			local cin = self.threads[last_thread_used][2]
 
-			cin:push({self.load_path_queue[i], self.load_mode_queue[i], self.load_file_queue[i]})
+			cin:supply({self.load_path_queue[i], self.load_mode_queue[i], self.load_file_queue[i]})
 			self.load_path_queue[i] = nil
 			self.load_file_queue[i] = nil
 			self.load_mode_queue[i] = nil
@@ -306,7 +306,7 @@ function sound_db:queue_load_done()
 		end
 
 		for i = 1, thread_count do
-			self.threads[i][2]:push("QUIT")
+			self.threads[i][2]:supply("QUIT")
 		end
 	end
 
@@ -320,6 +320,8 @@ function sound_db:queue_load_done()
 					local r1, r2, r3 = unpack(result)
 					if r1 == "DONE" then
 						table.remove(self.threads, i)
+
+						break
 					elseif r1 == "ERROR" then
 						log.error("Failed to create audio source for file: %s. Error: %s", r3, r2)
 						self.load_file_done = self.load_file_done + 1
