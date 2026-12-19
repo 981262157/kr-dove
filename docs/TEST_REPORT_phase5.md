@@ -87,8 +87,19 @@
 - **独立真窗口验证**：测试方自启 love.exe（windowed 1280x720）8s 存活、启动日志零 Error——**声音加载错误 0、图片加载错误 0**（对比修复前真窗口日志大量 Failed to create audio source），非阻塞 supply 改动未引入丢文件/死锁回归。
 - **追加减验判定：PASS** —— 可合回 master。
 
-## 七、最终判定与流转
+## 八、v1.0 Windows 发布包验收（chore/package-v1 @ 7bc8839，2026-12-19，PASS）
+
+- **diff 审查**：main.lua fused mount 逻辑安全（isFused 检测 + probe 同级 assets_index.bin 后追加挂载 exe 目录，不覆盖归档代码，仅发布模式生效）；.gitignore 已含 `dist/`；scripts/package.ps1（283 行）参数/空间预检/校验链完整。
+- **发布包结构**（D:\vscode\kr\dist\kr-coop-v1.0-win64）：kr-coop.exe / kr-coop-console.exe / 全部 LÖVE 11.5 运行时 DLL / license.txt / 启动脚本 / README_启动说明.txt ✓；**kr-coop.exe SHA256 独立复算 = 声明值**（04a44e5…8d45fe，33947483B）✓；**同级 _assets 5749/5749 文件与源 _assets 逐文件一致（0 缺失/0 多余/0 字节差异，总数相等）** ✓；.love 仅 32MB 代码不含 _assets（规避 zip32/PE 4GB 上限）✓。
+- **截图目视**：v1.0_pkg_lobby_main / lobby_room 1280x720 渲染与源码版一致（Start Match 置灰正确）✓。
+- **独立启动**：测试方自启 dist 内 kr-coop.exe（WorkingDirectory=输出目录，-skip_settings -windowed 1280x720）8s 存活、日志零 Error、零 quiz/update 活动——fused mount 生效、不依赖源码目录 Lua ✓。
+- **回归**：verify.ps1 -Phase 5 PASS（Unit summary 2 passed, 0 failed）✓。
+- **验收判定：PASS** —— 可合并回 master 并打 tag v1.0。
+
+
+## 九、最终判定与流转
 
 - **Round 1 判定：PASS。** 无 P0/P1/P2 缺陷；空房间名行为记录为观察项（非缺陷）。
 - 按 WORKFLOW 3.4：已 handoff `kr-agent1` 做最终 Phase Gate 审查。
-- **最终 Gate 结果（2026-12-19）：PASS。** kr-agent1 确认 master..feat/phase5 @ e5be744 遵守 TRD 三条红线（screen_map/director 最小钩子、大厅/发现/exo 观战隔离于 coop/、房间名与物理 IP 评分验证、5175/5175 资源 git 外校验），并独立复跑 verify.ps1 -Phase 5 退出码 0；合并收尾（提交 TEST_REPORT_phase5.md 并合入 master）已派发 kr-agent2。**kr 项目五期验收全部闭环。**
+- **最终 Gate 结果（2026-12-19）：PASS。** kr-agent1 确认 master..feat/phase5 @ e5be744 遵守 TRD 三条红线（screen_map/director 最小钩子、大厅/发现/exo 观战隔离于 coop/、房间名与物理 IP 评分验证、5175/5175 资源 git 外校验），并独立复跑 verify.ps1 -Phase 5 退出码 0；合并收尾（提交 TEST_REPORT_phase5.md 并合入 master）已派发 kr-agent2。
+- **Gate 后追加减验（均 PASS，见六/七/八节）**：fix/remove-startup-quiz @ 05476c9（移除启动答题/自动更新）；fix/lobby-ui-layout @ fdc648b（大厅/HUD 动态布局 + 资源加载死锁修复）；chore/package-v1 @ 7bc8839（v1.0 Windows 发布包，SHA256/资产一致性/独立启动验证）。**kr 项目五期 + 三次追加减验全部闭环，v1.0 可合并打 tag 发布。**
