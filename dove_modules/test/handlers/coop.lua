@@ -1541,6 +1541,72 @@ function handler.test_spectate_advance(harness, args)
 	}
 end
 
+function handler.test_spectate_render_checks(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local spec = require("coop.spectate")
+
+	if not spec.is_spectating() then
+		error("spectate render checks require spectating")
+	end
+
+	local plan = game:get_coop_draw_plan()
+	local z_objects = rawget(_G, "Z_OBJECTS") or 3000
+	local z_gui = rawget(_G, "Z_GUI") or 4000
+
+	if not plan.spectating or plan.base_max_z ~= z_objects or plan.skip_local_dynamic ~= true or plan.draw_local_numbers ~= false or plan.draw_remote ~= true or plan.gui_min_z ~= Z_SCREEN_FIXED or plan.gui_max_z ~= z_gui - 1 then
+		error("spectate draw layer plan mismatch")
+	end
+
+	-- 验证分层：z<Z_SCREEN_FIXED 的本地动态帧被跳过，GUI 层从 Z_SCREEN_FIXED 起继续绘制
+	local frames = {
+		{ z = 900 },
+		{ z = 1000 },
+		{ z = z_objects },
+		{ z = 3500 },
+		{ z = Z_SCREEN_FIXED },
+		{ z = z_gui }
+	}
+	local advanced = spec.advance_last_idx_past(frames, 1, 2, Z_SCREEN_FIXED, #frames)
+
+	if advanced ~= 4 then
+		error("advance_last_idx_past expected 4, got " .. tostring(advanced))
+	end
+
+	-- 血条帧宽度直接取 render 已计算的 scale.x（hp/hp_max * bar_width），不可重复乘 bar_width/hp_ratio
+	local bar = {
+		bar = true,
+		pos = { 10, 20 },
+		offset = { 2, 3 },
+		scale = { 137, 4 },
+		bar_width = 30,
+		hp_ratio = 0.5,
+		color = { 255, 0, 0 },
+		alpha = 255
+	}
+	local bp = spec.get_bar_draw_params(bar)
+
+	if bp.w ~= 137 then
+		error("bar width must equal f.scale[1]=137, got " .. tostring(bp.w))
+	end
+
+	if bp.h ~= 4 then
+		error("bar height must equal f.scale[2]=4, got " .. tostring(bp.h))
+	end
+
+	if bp.x ~= 12 or bp.y ~= ((rawget(_G, "REF_H") or 768) - 23) then
+		error("bar position mismatch")
+	end
+
+	return {
+		layering_verified = true,
+		bar_params_ok = true,
+		bar_width = bp.w,
+		bar_height = bp.h,
+		advanced_idx = advanced
+	}
+end
+
 function handler.test_spectate_stream_check(harness, args)
 	local spec = require("coop.spectate")
 	local seconds = tonumber(args.seconds) or 1

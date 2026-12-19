@@ -222,10 +222,6 @@ function ui.draw(game)
 	local ok_spec, spectate = pcall(require, "coop.spectate")
 
 	pcall(function()
-		if ok_spec and spectate and spectate.is_spectating() then
-			spectate.draw_remote(game)
-		end
-
 		local G = love.graphics
 
 		G.push()

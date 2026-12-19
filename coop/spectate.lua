@@ -196,6 +196,60 @@ local function encode_frame(store, f)
 	return frame
 end
 
+--- 推进 last_idx 越过 z < limit_z 的帧（观战时跳过本地动态世界帧，仅保留静态底座）
+function spectate.advance_last_idx_past(frames, start_idx, last_idx, limit_z, count)
+	if not frames then
+		return last_idx or 0
+	end
+
+	local c = math.min(tonumber(count) or #frames, #frames)
+	local idx = tonumber(last_idx) or 0
+	local start = math.max(tonumber(start_idx) or 1, idx + 1)
+
+	for i = start, c do
+		local f = frames[i]
+
+		if not f or (tonumber(f.z) or 0) >= limit_z then
+			return i - 1
+		end
+
+		idx = i
+	end
+
+	return idx
+end
+
+--- 血条帧绘制参数：render.lua 已将 scale.x 设为 hp/hp_max * bar_width，直接使用，禁止重复相乘
+function spectate.get_bar_draw_params(f)
+	local r, g, b = 1, 1, 1
+
+	if type(f.color) == "table" then
+		r = (f.color[1] or 255) / 255
+		g = (f.color[2] or 255) / 255
+		b = (f.color[3] or 255) / 255
+	end
+
+	local width = f.scale and tonumber(f.scale[1]) or tonumber(f.bar_width) or 1
+
+	if not width or width < 0 then
+		width = 0
+	end
+
+	local height = f.scale and tonumber(f.scale[2]) or 1
+
+	if not height or height <= 0 then
+		height = 1
+	end
+
+	return {
+		x = (f.pos and f.pos[1] or 0) + (f.offset and f.offset[1] or 0),
+		y = ((rawget(_G, "REF_H") or 768) - ((f.pos and f.pos[2] or 0) + (f.offset and f.offset[2] or 0))),
+		w = width,
+		h = height,
+		color = { r, g, b, (f.alpha or 255) / 255 }
+	}
+end
+
 --- 提取当前帧非静态动态渲染帧 + 血条比例
 function spectate.encode_dynamic_frames(store)
 	store = store or get_store()
@@ -373,7 +427,8 @@ function spectate.on_frame(msg, channel)
 end
 
 --- 观战端将远端动态帧叠加到本地静态地图底座上渲染
-function spectate.draw_remote(game)
+--- @param world_transform_applied boolean? true 表示调用方已在世界坐标系（含 world_offset）内
+function spectate.draw_remote(game, world_transform_applied)
 	if not _target_seat or not _remote or not _remote.frames then
 		return
 	end
@@ -394,28 +449,14 @@ function spectate.draw_remote(game)
 	local rox = -(c.x * c.zoom - game.screen_w * 0.5)
 	local roy = -(c.y * c.zoom - game.screen_h * 0.5)
 
-	pcall(function()
-		G.push()
-		G.translate(rox, roy)
-		G.scale(gs, gs)
-
+	local function draw_frames()
 		for i = 1, #_remote.frames do
 			local f = _remote.frames[i]
 
 			if f.bar then
-				local r, g, b = 1, 1, 1
-
-				if type(f.color) == "table" then
-					r, g, b = (f.color[1] or 255) / 255, (f.color[2] or 255) / 255, (f.color[3] or 255) / 255
-				end
-
-				local ratio = f.hp_ratio or 1
-				local w = (f.bar_width or 30) * (f.scale and f.scale[1] or 1) * ratio
-				local x = (f.pos[1] or 0) + (f.offset[1] or 0)
-				local y = ((rawget(_G, "REF_H") or 768) - ((f.pos[2] or 0) + (f.offset[2] or 0)))
-
-				G.setColor(r, g, b, 0.85)
-				G.rectangle("fill", x, y, w, 4)
+				local bp = spectate.get_bar_draw_params(f)
+				G.setColor(bp.color[1], bp.color[2], bp.color[3], bp.color[4] or 0.85)
+				G.rectangle("fill", bp.x, bp.y, bp.w, bp.h)
 			elseif f.img and f.img.atlas then
 				local im = I:i(f.img.atlas)
 
@@ -443,8 +484,26 @@ function spectate.draw_remote(game)
 				end
 			end
 		end
+	end
 
-		G.pop()
+	pcall(function()
+		if world_transform_applied then
+			draw_frames()
+		else
+			local d = game.store
+			local ox, oy = rox, roy
+
+			if d and d.world_offset then
+				ox = ox + d.world_offset.x
+				oy = oy + d.world_offset.y
+			end
+
+			G.push()
+			G.translate(ox, oy)
+			G.scale(gs, gs)
+			draw_frames()
+			G.pop()
+		end
 	end)
 end
 

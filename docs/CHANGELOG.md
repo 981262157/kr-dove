@@ -23,6 +23,15 @@
   - O-5/O-8：测试脚本继续使用三端阶段屏障（`coop_test_barrier`）与长超时/重试保证建连稳定性；Phase 2 的 `coop_test_disconnect_race` 断线竞态回归保留并继续通过；真实 taskkill 硬杀复现按测试报告 O-8 记录留待后续补。
 - 自检结果：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 3` 退出码 `0`（unit tests PASS 且 Phase 3 PASS，连续多轮复跑 PASS）；`-Phase 2` 与 `-Phase 1` 回归均退出码 `0`；`luacheck` 未安装仍按约定 SKIP。环境说明：无头测试 DDS 占位仍由脚本按 `.bin` 清单本地生成（gitignore）。
 
+### Phase 3 Gate Review 打回修复（kr-agent2）
+- 修复观战渲染层级错位（`all/game.lua` 两个 `draw_game()` 分支 + `coop/spectate.lua` + `coop/ui.lua`）：
+  - 新增 `game:get_coop_draw_plan()`：观战时 `base_max_z = Z_OBJECTS(3000)`、`skip_local_dynamic = true`、`draw_local_numbers = false`、`draw_remote = true`，非观战保持 `Z_SCREEN_FIXED - 1` 与原逻辑。
+  - `draw_game()` 在观战状态下先用 `draw_frames_range(..., Z_OBJECTS)` 仅绘制本地静态地形底座，再通过 `spectate.advance_last_idx_past` 将 `last_idx` 推进越过所有 `< Z_SCREEN_FIXED` 的本地动态世界帧；随后在带 `d.world_offset` 的世界坐标系内调用 `coop_spectate.draw_remote(self, true)` 叠加远端动态快照；跳过本地 `d.numbers_draw(self)`；之后仍按原流程绘制 `Z_SCREEN_FIXED..Z_GUI-1` 与 `game_gui`。`coop/ui.lua` 删除重复的 `spectate.draw_remote` 调用（避免远端快照覆盖 HUD）。
+  - `spectate.draw_remote(game, world_transform_applied)` 支持调用方已应用世界变换（含 `world_offset`），也保留独立调用时的自建变换（自动补 `d.world_offset`）。
+- 修复观战血条宽度公式（`coop/spectate.lua`）：`render.lua` 已把血条帧 `scale.x` 算成 `hp / hp_max * bar_width`（有 `black_bar_hp` 时按对应最大血量），新增 `spectate.get_bar_draw_params(f)` 直接使用 `f.scale[1]` 作为宽度、`f.scale[2]` 作为高度，不再重复乘 `bar_width` 与 `hp_ratio`；`draw_remote` 按该参数绘制矩形血条。
+- 回归断言补充：新增测试命令 `coop_test_spectate_render_checks`（`tests/coop/phase3_economy_spectate.ps1` 中 P2/P3 观战期间调用），断言观战分层计划（`base_max_z=Z_OBJECTS`、跳过本地动态帧/本地数字、在世界层绘制远端、GUI 起始 `Z_SCREEN_FIXED`）、`advance_last_idx_past` 跳帧结果与血条绘制参数（`w == f.scale[1] == 137`、`h == f.scale[2] == 4`、位置正确），并由脚本校验输出 `layering_verified=true`、`bar_params_ok=true`。
+- 自检结果：`scripts/verify.ps1 -Phase 3`、`-Phase 2`、`-Phase 1` 全部退出码 `0`（含单元测试经 LÖVE `--unit-test` 真实执行 PASS；`luacheck` 未安装 SKIP）。
+
 ### Phase 2：主从出怪与三级残血漏怪接力闭环（kr-agent2）
 - Git 流程：先将 Phase 1 测试报告（docs/TEST_REPORT_phase1.md）提交到 feat/phase1 并合并回 master，再从 master 切出 feat/phase2 分支开发。
 - 主从出怪与波次同步（O-1/O-2）：仅 P1 运行 `wave_spawn` / `wave_spawn_tsv`；房主通过 `match_state` 周期广播（0.1s 间隔）`lives / wave_group_number / wave_group_total / waves_finished / next_wave_ready`，P2/P3 同步显示全局波次进度与下波就绪提示（HUD 波次标签 `>` 后缀 + 房间摘要行 `(next ready)`），并封禁非 P1 的 `WaveFlag:on_click` 与波次热键。

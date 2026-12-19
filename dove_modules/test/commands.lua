@@ -133,6 +133,7 @@ local commands = {
 		coop_test_readonly_attempt = coop.test_readonly_attempt,
 		coop_test_spectate_advance = coop.test_spectate_advance,
 		coop_test_spectate_stream_check = coop.test_spectate_stream_check,
+		coop_test_spectate_render_checks = coop.test_spectate_render_checks,
 		coop_set_paused = coop.set_paused,
 		coop_press_cheats = coop.press_cheats,
 		coop_expect = coop.expect

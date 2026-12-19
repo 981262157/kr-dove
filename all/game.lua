@@ -1433,6 +1433,22 @@ function game:draw_path(rox, roy, gs)
 	G.setShader()
 end
 
+function game:get_coop_draw_plan()
+	local spectating = coop_spectate.is_spectating()
+	local z_objects = rawget(_G, "Z_OBJECTS") or 3000
+	local z_gui = rawget(_G, "Z_GUI") or 4000
+
+	return {
+		spectating = spectating,
+		base_max_z = spectating and z_objects or (Z_SCREEN_FIXED - 1),
+		skip_local_dynamic = spectating,
+		draw_local_numbers = not spectating,
+		draw_remote = spectating,
+		gui_min_z = Z_SCREEN_FIXED,
+		gui_max_z = z_gui - 1
+	}
+end
+
 if IS_ANDROID then
 	function game:draw_game()
 		perf.start("game_draw")
@@ -1464,10 +1480,21 @@ if IS_ANDROID then
 		cull_bounds.top = -roy / gs - margin
 		cull_bounds.bottom = (self.screen_h - roy) / gs + margin
 
+		local plan = self:get_coop_draw_plan()
+		local frames = d.render_frames
+		local frames_count = d.render_frames_count or #frames
+
 		G.push()
 		G.translate(rox, roy)
 		G.scale(gs, gs)
-		local last_idx = draw_frames_range(d.render_frames, d.render_frames_start_idx, Z_SCREEN_FIXED - 1, cull_bounds)
+		local last_idx = draw_frames_range(frames, d.render_frames_start_idx, plan.base_max_z, cull_bounds)
+
+		if plan.skip_local_dynamic then
+			-- 观战：仅绘制本地静态底座，跳过本地 Z_OBJECTS+ 动态帧并在世界坐标内叠加远端快照
+			last_idx = coop_spectate.advance_last_idx_past(frames, d.render_frames_start_idx, last_idx, plan.gui_min_z, frames_count)
+			coop_spectate.draw_remote(self, true)
+		end
+
 		G.pop()
 
 		if self.shown_path then
@@ -1481,12 +1508,14 @@ if IS_ANDROID then
 		G.push()
 		G.translate(self.game_ref_origin.x, self.game_ref_origin.y)
 		G.scale(self.game_scale, self.game_scale)
-		last_idx = draw_frames_range(d.render_frames, last_idx + 1, Z_GUI - 1)
+		last_idx = draw_frames_range(frames, last_idx + 1, Z_GUI - 1)
 		G.pop()
 
 		perf.stop("game_draw")
 
-		d.numbers_draw(self)
+		if plan.draw_local_numbers then
+			d.numbers_draw(self)
+		end
 
 		perf.start("game_gui_draw")
 
@@ -1548,10 +1577,21 @@ else
 		end
 
 		-- self:front_draw_debug(rox, roy, gs)
+		local plan = self:get_coop_draw_plan()
+		local frames = d.render_frames
+		local frames_count = d.render_frames_count or #frames
+
 		G.push()
 		G.translate(rox, roy)
 		G.scale(gs, gs)
-		local last_idx = draw_frames_range(d.render_frames, d.render_frames_start_idx, Z_SCREEN_FIXED - 1)
+		local last_idx = draw_frames_range(frames, d.render_frames_start_idx, plan.base_max_z)
+
+		if plan.skip_local_dynamic then
+			-- 观战：仅绘制本地静态底座，跳过本地 Z_OBJECTS+ 动态帧并在世界坐标内叠加远端快照
+			last_idx = coop_spectate.advance_last_idx_past(frames, d.render_frames_start_idx, last_idx, plan.gui_min_z, frames_count)
+			coop_spectate.draw_remote(self, true)
+		end
+
 		G.pop()
 
 		if self.DBG_DRAW_PATHS or self.shown_path then
@@ -1565,12 +1605,14 @@ else
 		G.push()
 		G.translate(self.game_ref_origin.x, self.game_ref_origin.y)
 		G.scale(self.game_scale, self.game_scale)
-		last_idx = draw_frames_range(d.render_frames, last_idx + 1, Z_GUI - 1)
+		last_idx = draw_frames_range(frames, last_idx + 1, Z_GUI - 1)
 		G.pop()
 
 		perf.stop("game_draw")
 
-		d.numbers_draw(self)
+		if plan.draw_local_numbers then
+			d.numbers_draw(self)
+		end
 
 		perf.start("game_gui_draw")
 

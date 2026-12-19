@@ -211,6 +211,7 @@ function New-ClientScript([string]$name, [string]$hero, [int]$seat) {
 {"id":43,"cmd":"coop_test_spectate_advance","args":{"ticks":60}}
 {"id":44,"cmd":"coop_wait","args":{"spectate_frames_received":10,"timeout_ms":20000}}
 {"id":45,"cmd":"coop_expect","args":{"spectate_target":1,"spectate_frames_received":10,"spectate_remote_target":1,"spectate_remote_frames_min":1,"spectate_last_channel":1,"spectate_compressed_lt_raw":true,"spectate_has_hp_ratio":true}}
+{"id":45.1,"cmd":"coop_test_spectate_render_checks","args":{}}
 {"id":46,"cmd":"coop_wait","args":{"spectate_subscriber_count":1,"timeout_ms":15000}}
 {"id":47,"cmd":"coop_test_barrier","args":{"name":"spectate_verified","timeout_ms":30000}}
 {"id":48,"cmd":"coop_ui_click","args":{"name":"view_2"}}
@@ -225,6 +226,7 @@ function New-ClientScript([string]$name, [string]$hero, [int]$seat) {
 {"id":41,"cmd":"coop_test_spectate_advance","args":{"ticks":60}}
 {"id":42,"cmd":"coop_wait","args":{"spectate_frames_received":5,"timeout_ms":20000}}
 {"id":43,"cmd":"coop_expect","args":{"spectate_target":2,"spectate_frames_received":5,"spectate_remote_target":2,"spectate_remote_frames_min":1,"spectate_last_channel":1,"spectate_compressed_lt_raw":true,"spectate_has_hp_ratio":true}}
+{"id":43.1,"cmd":"coop_test_spectate_render_checks","args":{}}
 {"id":44,"cmd":"coop_test_barrier","args":{"name":"spectate_verified","timeout_ms":30000}}
 {"id":45,"cmd":"coop_ui_click","args":{"name":"view_3"}}
 {"id":46,"cmd":"coop_expect","args":{"spectate_target":0}}
@@ -375,6 +377,10 @@ foreach ($inst in $instances) {
     if ($inst.Name -in @("p2", "p3")) {
         if ($text -notmatch '"readonly_blocked":true') {
             Write-Host "[FAIL] $($inst.Name) missing readonly_blocked result" -ForegroundColor Red
+            $instFailed = $true
+        }
+        if ($text -notmatch '"layering_verified":true' -or $text -notmatch '"bar_params_ok":true') {
+            Write-Host "[FAIL] $($inst.Name) missing spectate render checks result" -ForegroundColor Red
             $instFailed = $true
         }
     }
