@@ -10,6 +10,7 @@ local perf = require("dove_modules.perf.perf")
 local GENS = require("generations.registry")
 local coop = require("coop.session")
 local coop_relay = require("coop.relay")
+local coop_economy = require("coop.economy")
 
 function enemy:init(store)
 	local storage = require("all.storage")
@@ -113,7 +114,11 @@ function enemy:on_update(dt, ts, store)
 				e.health_bar.hidden = true
 			end
 
-			store.player_gold = store.player_gold + e.enemy.gold
+			if coop.is_active() then
+				coop_economy.on_enemy_killed(store, e)
+			else
+				store.player_gold = store.player_gold + e.enemy.gold
+			end
 		end
 
 		if not h.dead then
@@ -161,6 +166,7 @@ function enemy:on_update(dt, ts, store)
 						end
 
 						signal.emit("enemy-reached-goal", e)
+						coop.mark_danger(1.5)
 						store.lives = km.clamp(-1000000, 1000000, store.lives - e.enemy.lives_cost)
 						coop.send_lives_spend(store.lives, e.enemy.lives_cost or 0)
 						-- 严禁终点加钱
@@ -186,6 +192,10 @@ function enemy:on_update(dt, ts, store)
 				simulation:queue_remove_entity(e)
 			end
 		end
+	end
+
+	if coop.is_active() then
+		coop_economy.flush_bounty_batch(store)
 	end
 
 	store.enemy_spatial_index.on_update(dt)

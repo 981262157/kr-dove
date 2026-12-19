@@ -5,7 +5,15 @@ local signal = require("lib.hump.signal")
 function W.next_wave_reward(store, group, remaining_secs)
 	store.early_wave_reward = math.ceil(remaining_secs * GS.early_wave_reward_per_second)
 
-	store.player_gold = store.player_gold + store.early_wave_reward
+	local coop = require("coop.session")
+	local coop_active = coop.is_active()
+
+	if coop_active then
+		local coop_economy = require("coop.economy")
+		coop_economy.host_wave_reward(store, store.early_wave_reward, remaining_secs)
+	else
+		store.player_gold = store.player_gold + store.early_wave_reward
+	end
 
 	for _, t in pairs(store.towers) do
 		if t.template_name == "tower_miners" then

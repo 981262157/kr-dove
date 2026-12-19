@@ -25,6 +25,8 @@ local storage = require("all.storage")
 local adaptive_fps = require("dove_modules.perf.adaptive_fps")
 local time_rewind = require("dove_modules.time_rewind")
 local coop = require("coop.session")
+local coop_spectate = require("coop.spectate")
+local coop_ui = require("coop.ui")
 
 require("all.constants")
 
@@ -580,6 +582,11 @@ function game:update(dt)
 end
 
 function game:keypressed(key, isrepeat)
+	if coop_spectate.is_spectating() then
+		-- 观战只读：屏蔽一切战斗/操作热键
+		return true
+	end
+
 	if coop.is_active() then
 		-- 联机模式禁用单机时间回溯与调试作弊热键
 		return self.game_gui:keypressed(key, isrepeat)
@@ -609,6 +616,10 @@ function game:keypressed(key, isrepeat)
 end
 
 function game:textinput(t)
+	if coop_spectate.is_spectating() then
+		return
+	end
+
 	self.game_gui:textinput(t)
 end
 
@@ -617,11 +628,21 @@ function game:keyreleased(key, isrepeat)
 end
 
 function game:mousepressed(x, y, button, istouch)
+	if coop.is_active() and coop.get_state() == "IN_GAME" then
+		if coop_ui.handle_click(x, y, button) then
+			return
+		end
+	end
 
 	click_state.active = true
 	click_state.press_time = love.timer.getTime()
 	click_state.x = x
 	click_state.y = y
+
+	if coop_spectate.is_spectating() then
+		-- 观战只读：仅允许拖拽移动相机
+		return
+	end
 
 	self.game_gui:mousepressed(x, y, button, istouch)
 end
@@ -630,10 +651,25 @@ function game:mousereleased(x, y, button, istouch)
 
 	click_state.active = false
 
+	if coop_spectate.is_spectating() then
+		return
+	end
+
 	self.game_gui:mousereleased(x, y, button, istouch)
 end
 
 function game:wheelmoved(dx, dy)
+	if coop_spectate.is_spectating() then
+		if self.camera then
+			self.camera.zoom = self.camera.zoom * (1 + dy * 0.1)
+
+			self.camera:clamp()
+			self:sync_visible_coords()
+		end
+
+		return
+	end
+
 	-- 回溯面板打开、或正在重演时，滚轮不给地图（避免在面板背后缩放），但要先交给 GUI：
 	-- 面板里的事件列表靠 on_scroll 滚动，链路是 game_gui:wheelmoved -> window:wheelmoved -> 列表
 	if time_rewind.panel_open or time_rewind.state ~= time_rewind.STATE_IDLE then
@@ -661,6 +697,9 @@ game._pinch_last_center = nil
 game._pinch_last_zoom = nil
 
 function game:touchpressed(id, x, y, dx, dy, pressure)
+	if coop_spectate.is_spectating() then
+		return
+	end
 
 	self._touch_points[id] = V.v(x, y)
 
@@ -732,19 +771,7 @@ function game:draw()
 	self:draw_game()
 
 	if coop.is_active() then
-		pcall(function()
-			local lines = coop.get_room_summary_lines()
-
-			love.graphics.push()
-			love.graphics.origin()
-			love.graphics.setColor(1, 1, 1, 0.85)
-
-			for i = 1, #lines do
-				love.graphics.print(lines[i], 8, 8 + (i - 1) * 16)
-			end
-
-			love.graphics.pop()
-		end)
+		coop_ui.draw(self)
 	end
 end
 

@@ -2,6 +2,8 @@
 -- 心跳/断线检测、统一倍速与暂停同步。
 local net = require("coop.net")
 local log = require("lib.klua.log"):new("coop_session")
+local economy = require("coop.economy")
+local spectate = require("coop.spectate")
 
 local session = {}
 
@@ -68,6 +70,12 @@ local _match_state_timer = 0
 local _peer_state_timer = 0
 local _test_phase = nil
 local _test_phase_ack = {}
+local _spectate_routes = {}
+local _local_spectate_target = nil
+local _peer_summaries = {}
+local _summary_timer = 0
+local _local_danger_until = 0
+local SUMMARY_INTERVAL = 0.5
 local MATCH_STATE_INTERVAL = 0.1
 local IN_FLIGHT_TIMEOUT = 10.0
 
@@ -306,6 +314,11 @@ local function reset_relay_state()
 	_peer_state_timer = 0
 	_test_phase = nil
 	_test_phase_ack = {}
+	_spectate_routes = {}
+	_local_spectate_target = nil
+	_peer_summaries = {}
+	_summary_timer = 0
+	_local_danger_until = 0
 end
 
 local function get_seat_by_peer(peer)
@@ -923,6 +936,13 @@ function session.on_game_start(store)
 		store.paused = _paused == true
 	end
 
+	local cfg = _locked_cfg or _match_cfg or DEFAULT_CONFIG
+	economy.on_game_start(store, tonumber(cfg.initial_killer_ratio) or 0.6)
+	spectate.reset()
+	spectate.set_target_seat(nil)
+	_peer_summaries = {}
+	_summary_timer = 0
+
 	apply_speed_to_game(_speed_factor)
 	apply_pause_to_game(_paused)
 end
@@ -1014,6 +1034,254 @@ function session.host_set_paused(paused)
 	})
 
 	return true
+end
+
+function session.mark_danger(duration)
+	_local_danger_until = math.max(_local_danger_until or 0, now_ts() + (tonumber(duration) or 1.5))
+end
+
+local function build_local_summary(store)
+	store = store or get_game_store()
+	local summary = {
+		seat_id = _seat_id or 0,
+		gold = store and store.player_gold or 0,
+		enemy_count = 0,
+		danger = false,
+		leaking = false
+	}
+
+	if not store then
+		return summary
+	end
+
+	local ok_p, P = pcall(require, "path_db")
+	local danger = (now_ts() <= (_local_danger_until or 0)) or (store.lives or 1) <= 0
+	local count = 0
+
+	if store.enemies then
+		for _, e in pairs(store.enemies) do
+			if e.enemy and not e.pending_removal and not (e.health and e.health.dead) then
+				count = count + 1
+
+				if not danger and ok_p and P and e.nav_path then
+					local pi = e.nav_path.pi
+					local end_node = P.path_end_node and P.path_end_node[pi]
+
+					if end_node and e.nav_path.ni and e.nav_path.ni >= end_node - 18 then
+						danger = true
+					elseif e.enemy.lives_cost and e.enemy.lives_cost >= 20 then
+						danger = true
+					end
+				end
+			end
+		end
+	end
+
+	summary.enemy_count = count
+	danger = danger or count >= 6
+	summary.danger = danger == true
+	summary.leaking = summary.danger
+
+	return summary
+end
+
+function session.get_peer_summaries()
+	local out = {}
+
+	for i = 1, 3 do
+		local s = _peer_summaries[i]
+
+		if s then
+			out[i] = deep_copy(s)
+		else
+			out[i] = {
+				seat_id = i,
+				gold = 0,
+				enemy_count = 0,
+				danger = false,
+				leaking = false
+			}
+		end
+	end
+
+	return out
+end
+
+function session.send_bounty_batch(msg)
+	if _role == "host" then
+		return economy.host_receive_batch(_seat_id or 1, msg)
+	elseif _host_peer then
+		local out = deep_copy(msg)
+		out.type = "bounty_batch"
+
+		return send_to_peer(_host_peer, out)
+	end
+
+	return false
+end
+
+function session.broadcast_bounty_credit(msg)
+	if _role ~= "host" then
+		return false
+	end
+
+	local out = deep_copy(msg)
+	out.type = "bounty_credit"
+	broadcast(out)
+
+	return true
+end
+
+function session.broadcast_ratio_change(ratio, ratio_seq)
+	if _role ~= "host" then
+		return false
+	end
+
+	broadcast({
+		type = "ratio_change",
+		ratio = ratio,
+		ratio_seq = ratio_seq
+	})
+
+	return true
+end
+
+function session.send_gold_transfer(msg)
+	if _role == "host" then
+		return economy.host_receive_transfer(_seat_id or 1, msg)
+	elseif _host_peer then
+		local out = deep_copy(msg)
+		out.type = "gold_transfer"
+
+		return send_to_peer(_host_peer, out)
+	end
+
+	return false
+end
+
+function session.send_transfer_credit(target_seat, msg)
+	if _role ~= "host" then
+		return false
+	end
+
+	local out = deep_copy(msg)
+	out.type = "transfer_credit"
+
+	return send_to_seat(tonumber(target_seat), out)
+end
+
+function session.broadcast_wave_reward(msg)
+	if _role ~= "host" then
+		return false
+	end
+
+	local out = deep_copy(msg)
+	out.type = "wave_reward"
+	broadcast(out)
+
+	return true
+end
+
+local function send_spectate_packet_to_seat(seat_id, msg)
+	if _role ~= "host" then
+		return false
+	end
+
+	local seat = _seats[seat_id]
+
+	if not seat or not seat.connected or not seat.peer or not _net then
+		return false
+	end
+
+	return _net:send(seat.peer, msg, net.CHANNEL_UNRELIABLE, true)
+end
+
+local function route_spectate_control(kind, target_seat, watcher_seat)
+	target_seat = tonumber(target_seat)
+	watcher_seat = tonumber(watcher_seat)
+
+	if not target_seat or not watcher_seat or target_seat == watcher_seat then
+		return false
+	end
+
+	local msg = {
+		type = kind,
+		target_seat = target_seat,
+		watcher_seat = watcher_seat
+	}
+
+	if _role == "host" then
+		if kind == "spectate_subscribe" then
+			_spectate_routes[watcher_seat] = target_seat
+		else
+			if _spectate_routes[watcher_seat] == target_seat then
+				_spectate_routes[watcher_seat] = nil
+			end
+		end
+
+		if target_seat == 1 then
+			if kind == "spectate_subscribe" then
+				spectate.on_subscribe(watcher_seat)
+			else
+				spectate.on_unsubscribe(watcher_seat)
+			end
+		else
+			send_to_seat(target_seat, msg)
+		end
+
+		return true
+	elseif _host_peer then
+		return send_to_peer(_host_peer, msg)
+	end
+
+	return false
+end
+
+function session.set_spectate_target(target_seat)
+	local target = tonumber(target_seat)
+
+	if target == _seat_id then
+		target = nil
+	end
+
+	if target and (target < 1 or target > 3) then
+		return false
+	end
+
+	local prev = _local_spectate_target
+
+	if prev == target then
+		return true
+	end
+
+	if prev then
+		route_spectate_control("spectate_unsubscribe", prev, _seat_id or 1)
+	end
+
+	_local_spectate_target = target
+	spectate.set_target_seat(target)
+
+	if target then
+		route_spectate_control("spectate_subscribe", target, _seat_id or 1)
+	end
+
+	return true
+end
+
+function session.get_spectate_target()
+	return _local_spectate_target
+end
+
+function session.send_spectate_frame(watcher_seat, msg)
+	watcher_seat = tonumber(watcher_seat)
+
+	if _role == "host" then
+		return send_spectate_packet_to_seat(watcher_seat, msg)
+	elseif _host_peer and _net then
+		return _net:send(_host_peer, msg, net.CHANNEL_UNRELIABLE, true)
+	end
+
+	return false
 end
 
 function session.next_leak_id()
@@ -1579,6 +1847,17 @@ local function mark_seat_disconnected(seat_id)
 		_peer_seat[peer] = nil
 	end
 
+	_peer_summaries[seat_id] = nil
+	_spectate_routes[seat_id] = nil
+
+	for watcher, target in pairs(_spectate_routes) do
+		if target == seat_id then
+			_spectate_routes[watcher] = nil
+			spectate.on_unsubscribe(watcher)
+		end
+	end
+
+	spectate.on_unsubscribe(seat_id)
 	reroute_in_flight_after_disconnect(seat_id)
 
 	broadcast({
@@ -1740,6 +2019,7 @@ local function handle_receive(ev, now)
 		end
 	elseif msg_type == "leak_forward" then
 		if _role == "client" and (_seat_id == 2 or _seat_id == 3) then
+			session.mark_danger(1.5)
 			local store = get_game_store()
 
 			if store then
@@ -1803,6 +2083,93 @@ local function handle_receive(ev, now)
 
 			if seat and msg.name ~= nil then
 				_test_phase_ack[seat.seat_id] = msg.name
+			end
+		end
+	elseif msg_type == "bounty_batch" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat then
+				economy.host_receive_batch(seat.seat_id, msg)
+			end
+		end
+	elseif msg_type == "bounty_credit" then
+		if _role == "client" then
+			economy.on_bounty_credit(msg)
+		end
+	elseif msg_type == "ratio_change" then
+		if _role == "client" then
+			economy.on_ratio_change(msg)
+		end
+	elseif msg_type == "gold_transfer" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat then
+				economy.host_receive_transfer(seat.seat_id, msg)
+			end
+		end
+	elseif msg_type == "transfer_credit" then
+		if _role == "client" then
+			economy.on_transfer_credit(msg)
+		end
+	elseif msg_type == "wave_reward" then
+		if _role == "client" then
+			economy.on_wave_reward(msg)
+		end
+	elseif msg_type == "peer_summary" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat and type(msg.summary) == "table" then
+				local summary = deep_copy(msg.summary)
+				summary.seat_id = seat.seat_id
+				_peer_summaries[seat.seat_id] = summary
+			end
+		end
+	elseif msg_type == "summary_broadcast" then
+		if _role == "client" and type(msg.list) == "table" then
+			_peer_summaries = {}
+
+			for i = 1, 3 do
+				if type(msg.list[i]) == "table" then
+					_peer_summaries[i] = deep_copy(msg.list[i])
+				end
+			end
+		end
+	elseif msg_type == "spectate_subscribe" or msg_type == "spectate_unsubscribe" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat then
+				route_spectate_control(msg_type, msg.target_seat, seat.seat_id)
+			end
+		else
+			local watcher = tonumber(msg.watcher_seat)
+
+			if watcher then
+				if msg_type == "spectate_subscribe" then
+					spectate.on_subscribe(watcher)
+				else
+					spectate.on_unsubscribe(watcher)
+				end
+			end
+		end
+	elseif msg_type == "spectate_frame" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+			local watcher = tonumber(msg.watcher_seat)
+
+			if watcher == 1 then
+				spectate.on_frame(msg, ev.channel or net.CHANNEL_UNRELIABLE)
+			elseif watcher and seat and _spectate_routes[watcher] == seat.seat_id then
+				send_spectate_packet_to_seat(watcher, msg)
+			end
+		elseif _role == "client" then
+			local watcher = tonumber(msg.watcher_seat)
+
+			if not watcher or watcher == _seat_id then
+				spectate.on_frame(msg, ev.channel or net.CHANNEL_UNRELIABLE)
 			end
 		end
 	elseif msg_type == "reject" then
@@ -1971,6 +2338,32 @@ function session.update(dt)
 	if _state == session.STATE_IN_GAME then
 		local delta = tonumber(dt) or 0
 
+		spectate.update(delta)
+
+		_summary_timer = _summary_timer + delta
+
+		if _summary_timer >= SUMMARY_INTERVAL then
+			_summary_timer = 0
+			local summary = build_local_summary(get_game_store())
+
+			if _role == "host" then
+				_peer_summaries[_seat_id or 1] = summary
+				broadcast({
+					type = "summary_broadcast",
+					list = {
+						_peer_summaries[1],
+						_peer_summaries[2],
+						_peer_summaries[3]
+					}
+				})
+			elseif _host_peer then
+				send_to_peer(_host_peer, {
+					type = "peer_summary",
+					summary = summary
+				})
+			end
+		end
+
 		if _role == "host" then
 			local expired = {}
 
@@ -2073,7 +2466,11 @@ function session.get_room_state()
 			return list
 		end)(),
 		seat_alive = { _seat_alive[1] == true, _seat_alive[2] == true, _seat_alive[3] == true },
-		seat_reported = { _seat_reported[1] == true, _seat_reported[2] == true, _seat_reported[3] == true }
+		seat_reported = { _seat_reported[1] == true, _seat_reported[2] == true, _seat_reported[3] == true },
+		economy = economy.get_state(),
+		spectate = spectate.get_state(),
+		peer_summaries = session.get_peer_summaries(),
+		local_spectate_target = _local_spectate_target or 0
 	}
 end
 
@@ -2098,6 +2495,29 @@ function session.get_room_summary_lines()
 
 		if store then
 			lines[#lines + 1] = string.format("Wave %d/%d%s", store.wave_group_number or 0, store.wave_group_total or 0, store.next_wave_group_ready and " (next ready)" or "")
+		end
+
+		local econ = economy.get_state()
+		lines[#lines + 1] = string.format("Ratio: killer %d%% / allies %.1f%% each", econ.ratio_percent or 0, (econ.ratio or 0.6) and ((1 - econ.ratio) * 50) or 0)
+
+		local summaries = session.get_peer_summaries()
+
+		for i = 1, 3 do
+			local sm = summaries[i]
+
+			if sm then
+				lines[#lines + 1] = string.format("P%d gold=%d enemies=%d%s", i, sm.gold or 0, sm.enemy_count or 0, sm.danger and " [ALERT]" or "")
+			end
+		end
+
+		if _local_spectate_target then
+			lines[#lines + 1] = string.format("Spectating P%d (READ-ONLY)", _local_spectate_target)
+		end
+
+		local toasts = economy.get_toasts()
+
+		if #toasts > 0 then
+			lines[#lines + 1] = "Toast: " .. toasts[#toasts]
 		end
 	end
 

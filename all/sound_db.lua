@@ -691,6 +691,19 @@ function sound_db:update(dt)
 end
 
 function sound_db:play(request)
+	local ok_spec, spectate = pcall(require, "coop.spectate")
+
+	if ok_spec and spectate and spectate.is_spectating() then
+		local id = tostring(request.id or "")
+
+		-- 观战期间静音远端/常规战斗声，仅保留核心危机与漏怪告警
+		local allow = id:find("LooseLife", 1, true) or id:find("WaveIncoming", 1, true) or id:find("NextWave", 1, true) or id:find("Alert", 1, true) or id:find("Danger", 1, true) or id:find("Warning", 1, true)
+
+		if not allow then
+			return
+		end
+	end
+
 	local options = request.options
 	local se = _extras_arr + self.sound_extras[request.id]
 	local last_play_ts = se.last_play_ts -- FFI float，零初始化，无需 or 0

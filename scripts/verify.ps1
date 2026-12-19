@@ -90,9 +90,16 @@ if (Test-Path $runnerPath) {
             Write-Host "[PASS] Unit tests passed." -ForegroundColor Green
         }
     } elseif ($resolvedLove) {
-        Write-Host "[INFO] Lua CLI not found; falling back to LÖVE runner if main.lua supports --unit-test." -ForegroundColor Yellow
-        $skipped += "unit_tests(no standalone lua/luajit CLI)"
-        if ($Strict) { $failures++ }
+        $consoleLove = Join-Path (Split-Path -Parent $resolvedLove) "lovec.exe"
+        $unitLove = if (Test-Path $consoleLove) { $consoleLove } else { $resolvedLove }
+        Write-Host "[INFO] Lua CLI not found; running tests/unit/runner.lua via LÖVE --unit-test." -ForegroundColor Yellow
+        & $unitLove "." "--unit-test"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "[FAIL] Unit tests failed (LÖVE --unit-test)." -ForegroundColor Red
+            $failures++
+        } else {
+            Write-Host "[PASS] Unit tests passed (LÖVE --unit-test)." -ForegroundColor Green
+        }
     } else {
         Write-Host "[SKIP] Neither lua/luajit nor love.exe found." -ForegroundColor Yellow
         $skipped += "unit_tests(no lua runtime)"

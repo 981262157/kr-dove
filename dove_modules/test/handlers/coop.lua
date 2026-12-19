@@ -248,6 +248,77 @@ function handler.wait(harness, args)
 			ok = false
 		end
 
+		if args.killer_ratio ~= nil then
+			local econ = require("coop.economy")
+
+			if not number_equal(econ.get_killer_ratio(), args.killer_ratio) then
+				ok = false
+			end
+		end
+
+		if args.ratio_seq ~= nil then
+			local econ = require("coop.economy")
+
+			if econ.get_ratio_seq() ~= tonumber(args.ratio_seq) then
+				ok = false
+			end
+		end
+
+		if args.toast_contains then
+			local econ = require("coop.economy")
+			local found = false
+
+			for _, text in ipairs(econ.get_toasts()) do
+				if tostring(text):find(tostring(args.toast_contains), 1, true) then
+					found = true
+
+					break
+				end
+			end
+
+			if not found then
+				ok = false
+			end
+		end
+
+		if args.peer_danger_seat ~= nil then
+			local idx = tonumber(args.peer_danger_seat)
+			local sm = snap.peer_summaries and snap.peer_summaries[idx]
+
+			if not (sm and sm.danger == true) then
+				ok = false
+			end
+		end
+
+		if args.peer_enemy_min ~= nil then
+			local idx = tonumber(args.peer_seat or 1)
+			local sm = snap.peer_summaries and snap.peer_summaries[idx]
+
+			if not (sm and (sm.enemy_count or 0) >= tonumber(args.peer_enemy_min)) then
+				ok = false
+			end
+		end
+
+		if args.spectate_frames_received ~= nil and (snap.spectate.frames_received or 0) < tonumber(args.spectate_frames_received) then
+			ok = false
+		end
+
+		if args.spectate_subscriber_count ~= nil and (snap.spectate.subscriber_count or 0) < tonumber(args.spectate_subscriber_count) then
+			ok = false
+		end
+
+		if args.spectate_target ~= nil and snap.spectate.target_seat ~= tonumber(args.spectate_target) then
+			ok = false
+		end
+
+		if args.spectate_remote_target ~= nil and snap.spectate.remote_target_seat ~= tonumber(args.spectate_remote_target) then
+			ok = false
+		end
+
+		if args.tick_ts_min ~= nil and (not store or (store.tick_ts or 0) < tonumber(args.tick_ts_min)) then
+			ok = false
+		end
+
 		if ok then
 			return {
 				met = true,
@@ -590,6 +661,125 @@ function handler.expect(harness, args)
 		end
 	end
 
+	local econ = require("coop.economy")
+
+	if args.killer_ratio ~= nil and not number_equal(econ.get_killer_ratio(), args.killer_ratio) then
+		error(string.format("killer_ratio mismatch: got %s, expected %s", tostring(econ.get_killer_ratio()), tostring(args.killer_ratio)))
+	end
+
+	if args.ratio_seq ~= nil and econ.get_ratio_seq() ~= tonumber(args.ratio_seq) then
+		error(string.format("ratio_seq mismatch: got %s, expected %s", tostring(econ.get_ratio_seq()), tostring(args.ratio_seq)))
+	end
+
+	if args.toast_contains then
+		local found = false
+
+		for _, text in ipairs(econ.get_toasts()) do
+			if tostring(text):find(tostring(args.toast_contains), 1, true) then
+				found = true
+
+				break
+			end
+		end
+
+		if not found then
+			error("toast not found: " .. tostring(args.toast_contains))
+		end
+	end
+
+	if args.peer_danger_seat ~= nil then
+		local idx = tonumber(args.peer_danger_seat)
+		local sm = snap.peer_summaries and snap.peer_summaries[idx]
+
+		if not (sm and sm.danger == true) then
+			error("peer danger not reported for seat " .. tostring(idx))
+		end
+	end
+
+	if args.peer_enemy_min ~= nil then
+		local idx = tonumber(args.peer_seat or 1)
+		local sm = snap.peer_summaries and snap.peer_summaries[idx]
+
+		if not (sm and (sm.enemy_count or 0) >= tonumber(args.peer_enemy_min)) then
+			error("peer enemy_count below expected for seat " .. tostring(idx))
+		end
+	end
+
+	if args.ui_has_button or args.ui_no_button or args.ui_button_disabled or args.ui_button_enabled then
+		local ui = require("coop.ui")
+		local buttons = {}
+
+		for _, b in ipairs(ui.get_buttons()) do
+			buttons[b.name] = b
+		end
+
+		if args.ui_has_button and not buttons[args.ui_has_button] then
+			error("missing UI button: " .. tostring(args.ui_has_button))
+		end
+
+		if args.ui_no_button and buttons[args.ui_no_button] then
+			error("unexpected UI button: " .. tostring(args.ui_no_button))
+		end
+
+		if args.ui_button_disabled and (not buttons[args.ui_button_disabled] or buttons[args.ui_button_disabled].enabled) then
+			error("UI button expected disabled: " .. tostring(args.ui_button_disabled))
+		end
+
+		if args.ui_button_enabled and (not buttons[args.ui_button_enabled] or not buttons[args.ui_button_enabled].enabled) then
+			error("UI button expected enabled: " .. tostring(args.ui_button_enabled))
+		end
+	end
+
+	local spec = snap.spectate or {}
+
+	if args.spectate_target ~= nil and spec.target_seat ~= tonumber(args.spectate_target) then
+		error(string.format("spectate_target mismatch: got %s, expected %s", tostring(spec.target_seat), tostring(args.spectate_target)))
+	end
+
+	if args.spectate_subscriber_count ~= nil and (spec.subscriber_count or 0) < tonumber(args.spectate_subscriber_count) then
+		error("spectate subscriber_count below expected: " .. tostring(spec.subscriber_count))
+	end
+
+	if args.spectate_frames_received ~= nil and (spec.frames_received or 0) < tonumber(args.spectate_frames_received) then
+		error("spectate frames_received below expected: " .. tostring(spec.frames_received))
+	end
+
+	if args.spectate_remote_target ~= nil and spec.remote_target_seat ~= tonumber(args.spectate_remote_target) then
+		error(string.format("spectate_remote_target mismatch: got %s, expected %s", tostring(spec.remote_target_seat), tostring(args.spectate_remote_target)))
+	end
+
+	if args.spectate_remote_frames_min ~= nil and (spec.remote_frame_count or 0) < tonumber(args.spectate_remote_frames_min) then
+		error("spectate remote_frame_count below expected: " .. tostring(spec.remote_frame_count))
+	end
+
+	if args.spectate_last_channel ~= nil and spec.last_channel ~= tonumber(args.spectate_last_channel) then
+		error("spectate channel mismatch: got " .. tostring(spec.last_channel))
+	end
+
+	if args.spectate_compressed_lt_raw and not ((spec.remote_compressed_size or 0) > 0 and (spec.remote_compressed_size or 0) < (spec.remote_raw_size or 0)) then
+		error(string.format("spectate compressed size not smaller than raw: compressed=%s raw=%s", tostring(spec.remote_compressed_size), tostring(spec.remote_raw_size)))
+	end
+
+	if args.spectate_has_hp_ratio and not spec.remote_has_hp_ratio then
+		error("spectate remote frames missing hp_ratio")
+	end
+
+	if args.miners_gold_ts ~= nil or args.miners_rush_acum ~= nil then
+		if not game or not game.store or not game.store.towers or not game.store.towers[99999] then
+			error("fake miners tower missing")
+		end
+
+		local td = game.store.towers[99999].tower_upgrade_persistent_data or {}
+
+		if args.miners_gold_ts ~= nil and not number_equal(td.gold_ts, args.miners_gold_ts) then
+			error("miners gold_ts mismatch: got " .. tostring(td.gold_ts))
+		end
+
+		if args.miners_rush_acum ~= nil and not number_equal(td.gold_rush_acum, args.miners_rush_acum) then
+			error("miners gold_rush_acum mismatch: got " .. tostring(td.gold_rush_acum))
+		end
+	end
+
 	return {
 		ok = true,
 		state = snap.state,
@@ -780,6 +970,17 @@ function handler.test_spawn_enemy(harness, args)
 	e.nav_path.pi = pi
 	e.nav_path.spi = spi
 	e.nav_path.ni = ni
+
+	if args.frozen then
+		if e.motion then
+			e.motion.max_speed = 0
+			e.motion.real_speed = 0
+
+			if e.motion.speed then
+				e.motion.speed.x, e.motion.speed.y = 0, 0
+			end
+		end
+	end
 
 	local pos = P:node_pos(pi, spi, ni)
 
@@ -1025,6 +1226,343 @@ function handler.test_victory_gate(harness, args)
 	return {
 		in_flight_blocked = true,
 		victory = true
+	}
+end
+
+function handler.economy_info(harness, args)
+	local game = harness:get_game()
+	local store = game and game.store
+	local econ = require("coop.economy")
+	local ui = require("coop.ui")
+	local buttons = {}
+
+	for _, b in ipairs(ui.get_buttons()) do
+		buttons[#buttons + 1] = {
+			name = b.name,
+			label = b.label,
+			enabled = b.enabled
+		}
+	end
+
+	return {
+		economy = econ.get_state(),
+		gold = store and store.player_gold or nil,
+		lives = store and store.lives or nil,
+		buttons = buttons
+	}
+end
+
+function handler.set_ratio(harness, args)
+	local econ = require("coop.economy")
+	local ok, err = econ.host_set_killer_ratio(tonumber(args.x))
+
+	return {
+		ok = ok == true,
+		err = err or nil,
+		economy = econ.get_state()
+	}
+end
+
+function handler.assert_ratio_denied(harness, args)
+	local econ = require("coop.economy")
+	local ok, err = econ.host_set_killer_ratio(tonumber(args.x) or 0.9)
+
+	if ok then
+		error("non-host ratio change must be rejected")
+	end
+
+	return {
+		ratio_denied = true,
+		reason = err or "denied"
+	}
+end
+
+function handler.kill_enemies(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local killed = {}
+	local golds = 0
+
+	for _, e in ipairs(list_enemies(game.store)) do
+		if enemy_matches(e, args) then
+			e.health.hp = 0
+			killed[#killed + 1] = e.id
+			golds = golds + (e.enemy and e.enemy.gold or 0)
+		end
+	end
+
+	return {
+		killed = #killed,
+		ids = killed,
+		total_gold = golds
+	}
+end
+
+function handler.ui_buttons(harness, args)
+	local ui = require("coop.ui")
+	local out = {}
+
+	for _, b in ipairs(ui.get_buttons()) do
+		out[#out + 1] = {
+			name = b.name,
+			label = b.label,
+			enabled = b.enabled,
+			x = b.x,
+			y = b.y,
+			w = b.w,
+			h = b.h
+		}
+	end
+
+	return {
+		buttons = out
+	}
+end
+
+function handler.ui_click(harness, args)
+	local ui = require("coop.ui")
+	local ok, info = ui.perform_button(args.name)
+
+	if not ok then
+		return {
+			clicked = false,
+			reason = info
+		}
+	end
+
+	return {
+		clicked = true,
+		action = info
+	}
+end
+
+function handler.seed_miners(harness, args)
+	local util = require("dove_modules.test.util")
+	local store = util.require_game(harness).store
+
+	store.towers = store.towers or {}
+	store.towers[99999] = {
+		template_name = "tower_miners",
+		tower_upgrade_persistent_data = {
+			gold_ts = tonumber(args.gold_ts) or 100,
+			gold_rush_acum = tonumber(args.gold_rush_acum) or 0
+		}
+	}
+
+	local td = store.towers[99999].tower_upgrade_persistent_data
+
+	return {
+		gold_ts = td.gold_ts,
+		gold_rush_acum = td.gold_rush_acum
+	}
+end
+
+function handler.early_wave_reward(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local store = game.store
+	local W = require("all.wave_utils")
+	local remaining = tonumber(args.remaining_secs) or 10
+
+	W.next_wave_reward(store, {
+		group_idx = 2,
+		interval = 0
+	}, remaining)
+
+	return {
+		reward = store.early_wave_reward,
+		remaining_secs = remaining,
+		gold = store.player_gold
+	}
+end
+
+function handler.transfer_spam(harness, args)
+	local util = require("dove_modules.test.util")
+	local store = util.require_game(harness).store
+	local econ = require("coop.economy")
+	local target = tonumber(args.target or args.target_seat) or 2
+	local first = econ.transfer_100_gold(store, target)
+	local second = econ.transfer_100_gold(store, target)
+
+	return {
+		first = first == true,
+		second = second == true,
+		gold = store.player_gold
+	}
+end
+
+function handler.duplicate_credit(harness, args)
+	local util = require("dove_modules.test.util")
+	local util_game = util.require_game(harness)
+	local coop = require("coop.session")
+
+	if not coop.is_host() then
+		error("coop_test_duplicate_credit is host only")
+	end
+
+	local target = tonumber(args.target_seat or 2)
+	local msg = {
+		tx_id = args.tx_id or ("dup:" .. tostring(os.time())),
+		from_seat = tonumber(args.from_seat or 1),
+		amount = tonumber(args.amount or 100)
+	}
+
+	for _ = 1, tonumber(args.times) or 2 do
+		coop.send_transfer_credit(target, msg)
+	end
+
+	return {
+		sent = tonumber(args.times) or 2,
+		tx_id = msg.tx_id,
+		gold = util_game.store.player_gold
+	}
+end
+
+function handler.spectate_set(harness, args)
+	local coop = require("coop.session")
+	local target = args.target_seat
+
+	if target == nil then
+		target = args.target
+	end
+
+	if target == "self" or target == 0 then
+		target = nil
+	end
+
+	local ok = coop.set_spectate_target(target)
+
+	return {
+		ok = ok == true,
+		spectate = coop.get_room_state().spectate
+	}
+end
+
+function handler.spectate_info(harness, args)
+	local coop = require("coop.session")
+	local snap = coop.get_room_state()
+	local game = harness:get_game()
+	local store = game and game.store
+	local spec = require("coop.spectate")
+
+	return {
+		spectate = spec.get_state(),
+		economy = snap.economy,
+		peer_summaries = snap.peer_summaries,
+		local_spectate_target = snap.local_spectate_target,
+		read_only = spec.is_spectating(),
+		tick_ts = store and store.tick_ts or nil,
+		paused = store and store.paused or nil,
+		gold = store and store.player_gold or nil,
+		enemies = store and #list_enemies(store) or 0,
+		target_seat = coop.get_local_seat()
+	}
+end
+
+function handler.test_readonly_attempt(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local gui = game.game_gui
+	local store = game.store
+
+	if not require("coop.spectate").is_spectating() then
+		error("readonly test requires spectating")
+	end
+
+	local before_mode = gui.mode
+	local before_sel = gui.selected_entity
+	local before_gold = store.player_gold
+	local before_paused = store.paused
+	local towers_before = 0
+
+	for _, e in pairs(store.entities) do
+		if e.tower then
+			towers_before = towers_before + 1
+		end
+	end
+
+	-- 经由真实 game 分发与直接调用 GUI 两条路径尝试操作
+	harness.director:keypressed("1", false)
+	harness.director:keypressed("w", false)
+	harness.director:mousepressed(240, 60, 1)
+	harness.director:mousereleased(240, 60, 1)
+	gui:keypressed("1", false)
+	gui:keypressed("w", false)
+	gui:mousepressed(240, 60, 1)
+	gui:mousereleased(240, 60, 1)
+
+	local towers_after = 0
+
+	for _, e in pairs(store.entities) do
+		if e.tower then
+			towers_after = towers_after + 1
+		end
+	end
+
+	if gui.mode ~= before_mode or gui.selected_entity ~= before_sel or store.player_gold ~= before_gold or store.paused ~= before_paused or towers_after ~= towers_before then
+		error("read-only spectate input was not fully blocked")
+	end
+
+	return {
+		readonly_blocked = true,
+		mode = before_mode,
+		selected = before_sel ~= nil,
+		gold = store.player_gold,
+		paused = store.paused
+	}
+end
+
+function handler.test_spectate_advance(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local store = game.store
+	local before = store.tick_ts or 0
+	local ticks = tonumber(args.ticks) or 60
+
+	for _ = 1, ticks do
+		harness:step_once()
+	end
+
+	local after = store.tick_ts or 0
+
+	if after <= before then
+		error("local simulation did not advance while spectating")
+	end
+
+	if store.paused then
+		error("local store paused while spectating")
+	end
+
+	return {
+		advanced = true,
+		tick_before = before,
+		tick_after = after,
+		paused = store.paused
+	}
+end
+
+function handler.test_spectate_stream_check(harness, args)
+	local spec = require("coop.spectate")
+	local seconds = tonumber(args.seconds) or 1
+	local ticks = math.floor(seconds / TICK_LENGTH + 0.5)
+	local before = spec.get_state().frames_sent
+
+	for _ = 1, ticks do
+		harness:step_once()
+	end
+
+	local after = spec.get_state().frames_sent
+	local sent = after - before
+	local rate = sent / (ticks * TICK_LENGTH)
+
+	if rate < 15 or rate > 22 then
+		error(string.format("spectate stream rate out of range: %.2f Hz (sent=%d ticks=%d)", rate, sent, ticks))
+	end
+
+	return {
+		stream_rate = rate,
+		frames_sent = sent,
+		seconds = ticks * TICK_LENGTH
 	}
 end
 

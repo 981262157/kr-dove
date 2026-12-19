@@ -27,6 +27,38 @@ for _, v in pairs(arg or {}) do
 	end
 end
 
+-- 纯 Lua 单元测试入口（LÖVE 无头兜底，供 scripts/verify.ps1 在缺少独立 lua/luajit CLI 时使用）
+do
+	local is_unit_test = false
+
+	for _, v in pairs(arg or {}) do
+		if v == "--unit-test" then
+			is_unit_test = true
+
+			break
+		end
+	end
+
+	if is_unit_test then
+		package.path = "./?.lua;./?/init.lua;./tests/unit/?.lua;" .. package.path
+		local chunk, load_err = loadfile("tests/unit/runner.lua")
+
+		if not chunk then
+			io.stderr:write("unit test runner load failed: " .. tostring(load_err) .. "\n")
+			os.exit(1)
+		end
+
+		local ok, run_err = xpcall(chunk, debug.traceback)
+
+		if not ok then
+			io.stderr:write("unit test runner failed: " .. tostring(run_err) .. "\n")
+			os.exit(1)
+		end
+
+		os.exit(0)
+	end
+end
+
 --- 调用 love.filesystem 来加载文件，但是在 prefixs 中进行逐个尝试，返回最先找到的文件
 ---@param filename string
 ---@param prefixs table

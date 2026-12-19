@@ -844,6 +844,10 @@ function game_gui:update(dt)
 end
 
 function game_gui:mousepressed(x, y, button)
+	if require("coop.spectate").is_spectating() then
+		return true
+	end
+
 	if button == 2 then
 		self:deselect_all()
 	else
@@ -852,11 +856,19 @@ function game_gui:mousepressed(x, y, button)
 end
 
 function game_gui:mousereleased(x, y, button)
+	if require("coop.spectate").is_spectating() then
+		return true
+	end
+
 	self.window:mousereleased(x, y, button)
 end
 
 -- 滚轮：伤害追踪面板打开时交给窗口内的列表滚动，并返回 true 阻止地图缩放劫持
 function game_gui:wheelmoved(dx, dy)
+	if require("coop.spectate").is_spectating() then
+		return true
+	end
+
 	if self.damage_trace_panel and not self.damage_trace_panel.hidden then
 		self.window:wheelmoved(dx, dy)
 
@@ -975,6 +987,10 @@ function game_gui:change_speed_factor(factor)
 end
 
 function game_gui:keypressed(key, isrepeat)
+	if require("coop.spectate").is_spectating() then
+		return true
+	end
+
 	if isrepeat then
 		return
 	end
@@ -1152,6 +1168,10 @@ function game_gui:keyreleased(key, isrepeat)
 end
 
 function game_gui:textinput(t)
+	if require("coop.spectate").is_spectating() then
+		return
+	end
+
 	self.window:textinput(t)
 end
 

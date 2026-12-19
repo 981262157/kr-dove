@@ -4,6 +4,25 @@
 
 ## [Unreleased]
 
+### Phase 3：动态经济系统与按需只读观战（kr-agent2）
+- Git 流程：先将 Phase 2 测试报告（docs/TEST_REPORT_phase2.md）提交到 feat/phase2 并合并回 master（3c46ce8），再从 master 切出 feat/phase3 分支开发。
+- 动态经济 `coop/economy.lua`：
+  - `split_bounty(G, x)` 严格守恒：`ally = floor(G * (1 - x) / 2)`，`killer = G - 2 * ally`（余数归击杀者，整数且非负）；击杀掉钱沿用原版 `e.enemy.gold`，不随出怪倍率削减。
+  - 击杀赏金批次：`all/systems/enemy.lua` 击杀分支联机模式改为 `coop_economy.on_enemy_killed` 记录原版金币，tick 末 `flush_bounty_batch` 汇总为本端 `bounty_batch` 可靠消息（Host 自结算或客户端发 Host）；Host 按当前比例逐只拆分并广播 `bounty_credit`（含 `ratio_seq`/credits 三端），客户端按 `batch_id` 幂等入账，保证一怪一金、总额守恒。
+  - 动态分红比例：仅 P1/房主可 `host_set_killer_ratio(x)`（0~1），比例变更带递增 `ratio_seq` 广播 `ratio_change`，全员更新只读展示并弹出 Toast（“Host changed ratio: killer X% / allies Y% each”）；P2/P3 调用被拒绝。
+  - 提前召波奖励：`all/wave_utils.lua` 联机模式改走 `economy.host_wave_reward`，奖励金币按当前 `x` 拆发（P1 得击杀者份额，P2/P3 各得队友份额）并广播 `wave_reward`，同步 `remaining_secs` 到 P2/P3 推进矿工塔 `gold_ts`/`gold_rush_acum` 冷却；HUD/Toast 提示。
+  - 100G 零手续费互转：`economy.transfer_100_gold(store, target_seat)` 校验余额 ≥100、固定转 100、`tx_id = seat:seq`，发送端 0.25s 防连点；Host `host_receive_transfer` 幂等去重并可靠投递到账 `transfer_credit`，接收端按 `tx_id` 二次去重后入账 +100G 并弹“Received +100G from Px”Toast；UI 按钮在余额不足时置灰禁用。
+  - 联机 HUD `coop/ui.lua`：顶部摘要/Toast、`View P1/P2/P3` 观战切换按钮、非自身队友 `Give Px -100G` 转账按钮（余额不足禁用）、仅房主可见的分红比例控件（±5% 与 0%/50%/100% 预设），P2/P3 仅只读展示比例；HUD 绘制在 `game:draw`，点击命中在 `game:mousepressed` 优先消费。
+- 按需只读观战 `coop/spectate.lua`：
+  - 队友摘要与危机提示：`coop/session.lua` 每 0.5s 交换 `peer_summary` 并在 Host 聚合广播 `summary_broadcast`（位置、金币、场上敌人数、危险标记）；危险条件含敌人逼近终点（`ni >= end_node - 18`）、Boss/高血量cost、场上敌人数≥6、漏怪/扣血事件（`mark_danger`）以及 `lives<=0`；HUD 队友行显示 `[ALERT]`、观战按钮闪烁 `!`。
+  - 订阅与推流：点击观战按钮调用 `set_spectate_target`，经 Host 转发 `spectate_subscribe` 到被观战端（支持 P1→P2 直达与 P2→P3 Host 中继）；仅被观战端在存在订阅者时以 20Hz（15~20Hz）从 `store.render_frames` 提取 `z >= Z_OBJECTS` 的非静态动态帧与血条比例 `hp_ratio`（字段含 img 图集区域/pos/offset/r/scale/flip/alpha/z/sort_y/anchor），JSON 序列化后 `love.data.compress("string","lz4",...)` 压缩并 base64 封装，经 ENet Channel 1（unreliable）发送；Host 按订阅路由转发；取消观战/切回自己发送 `spectate_unsubscribe` 停止推流。
+  - 观战渲染与只读锁：`game:draw` 在观战状态叠加远端动态帧；`game:keypressed`/`game_gui:keypressed`、`game_gui:mousepressed/mousereleased/wheelmoved/textinput` 严格屏蔽建造/技能/移动/战斗操作，仅保留 HUD 观战按钮点击与相机拖拽（`game:mousepressed` 相机拖动）/滚轮缩放（`game:wheelmoved`）；本地 `simulation:update` 后台照常全速推进不暂停；观战期间 `sound_db:play` 静音常规战斗音效，仅放行 `LooseLife/WaveIncoming/NextWave/Alert/Danger/Warning` 等危机告警音效。
+- 测试与自检集成：
+  - `main.lua` 新增 `--unit-test` 入口，`scripts/verify.ps1` 第 2 节在缺少独立 `lua/luajit` CLI 时自动用 LÖVE（`lovec.exe --unit-test`）执行 `tests/unit/runner.lua`，`test_economy_contract.lua` 真正执行并通过（不再 SKIP）。
+  - 新增 `tests/coop/phase3_economy_spectate.ps1`：三端无头回归覆盖比例修改权限/同步/Toast、P1 与 P2 击杀赏金拆分批次（x=0.6→0.5→0.25，逐次守恒）、100G 转账/防连点/余额不足禁用/重复到账幂等、提前召波奖励拆分与矿工塔冷却同步、队友摘要危机提示、双向观战订阅（P2 看 P1、P3 经 Host 看 P2）、20Hz LZ4 Channel 1 压缩推流（compressed<raw）、只读输入锁、本地后台仿真推进，以及切回自己停止推流。
+  - O-5/O-8：测试脚本继续使用三端阶段屏障（`coop_test_barrier`）与长超时/重试保证建连稳定性；Phase 2 的 `coop_test_disconnect_race` 断线竞态回归保留并继续通过；真实 taskkill 硬杀复现按测试报告 O-8 记录留待后续补。
+- 自检结果：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 3` 退出码 `0`（unit tests PASS 且 Phase 3 PASS，连续多轮复跑 PASS）；`-Phase 2` 与 `-Phase 1` 回归均退出码 `0`；`luacheck` 未安装仍按约定 SKIP。环境说明：无头测试 DDS 占位仍由脚本按 `.bin` 清单本地生成（gitignore）。
+
 ### Phase 2：主从出怪与三级残血漏怪接力闭环（kr-agent2）
 - Git 流程：先将 Phase 1 测试报告（docs/TEST_REPORT_phase1.md）提交到 feat/phase1 并合并回 master，再从 master 切出 feat/phase2 分支开发。
 - 主从出怪与波次同步（O-1/O-2）：仅 P1 运行 `wave_spawn` / `wave_spawn_tsv`；房主通过 `match_state` 周期广播（0.1s 间隔）`lives / wave_group_number / wave_group_total / waves_finished / next_wave_ready`，P2/P3 同步显示全局波次进度与下波就绪提示（HUD 波次标签 `>` 后缀 + 房间摘要行 `(next ready)`），并封禁非 P1 的 `WaveFlag:on_click` 与波次热键。

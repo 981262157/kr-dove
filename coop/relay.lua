@@ -201,6 +201,7 @@ function relay.forward_leaked_enemy(store, entity)
 		return false
 	end
 
+	session.mark_danger(1.5)
 	local leak_id = session.next_leak_id()
 	local payload = relay.build_payload(entity, leak_id)
 	local ok, err = session.send_leak_payload(payload)
