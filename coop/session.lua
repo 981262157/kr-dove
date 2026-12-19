@@ -66,7 +66,10 @@ local _seat_alive = { true, true, true }
 local _seat_reported = { true, false, false }
 local _match_state_timer = 0
 local _peer_state_timer = 0
+local _test_phase = nil
+local _test_phase_ack = {}
 local MATCH_STATE_INTERVAL = 0.1
+local IN_FLIGHT_TIMEOUT = 10.0
 
 local function now_ts()
 	if love and love.timer and love.timer.getTime then
@@ -301,6 +304,8 @@ local function reset_relay_state()
 	_seat_reported = { true, false, false }
 	_match_state_timer = 0
 	_peer_state_timer = 0
+	_test_phase = nil
+	_test_phase_ack = {}
 end
 
 local function get_seat_by_peer(peer)
@@ -1026,11 +1031,123 @@ local function copy_leak_message(payload, msg_type)
 		hp_max = payload.hp_max,
 		origin_pi = payload.origin_pi,
 		origin_spi = payload.origin_spi,
+		lives_cost = payload.lives_cost,
 		spawn_data = deep_copy(payload.spawn_data)
 	}
 end
 
---- P1/P2 漏怪：P1 直接发 P2 并登记在途；P2 发 Host 由 Host 转发 P3
+local function derive_lives_cost(payload)
+	local cost = tonumber(payload and payload.lives_cost)
+
+	if cost then
+		return cost
+	end
+
+	local ok, E = pcall(require, "entity_db")
+
+	if ok and E and payload and payload.template_name then
+		local ok_tpl, tpl = pcall(E.get_template, E, payload.template_name)
+
+		if ok_tpl and tpl and tpl.enemy then
+			cost = tpl.enemy.lives_cost
+		end
+	end
+
+	return tonumber(cost) or 1
+end
+
+--- 无法送达任何对端（或目标断线）时：按到达 P3 终点处理扣全队共享生命
+local function apply_terminal_leak_to_host(payload)
+	local store = get_game_store()
+
+	if not store then
+		return
+	end
+
+	local cost = derive_lives_cost(payload)
+	store.lives = math.max(-1000000, math.min(1000000, (store.lives or 0) - cost))
+	broadcast({
+		type = "lives_sync",
+		lives = store.lives
+	})
+end
+
+local function try_send_leak_to_seat(seat_id, payload)
+	if not seat_id then
+		return false
+	end
+
+	local seat = _seats[seat_id]
+
+	if not seat or not seat.connected or not seat.peer then
+		return false
+	end
+
+	local ok = send_to_seat(seat_id, copy_leak_message(payload, "leak_forward"))
+
+	return ok == true
+end
+
+--- Host 路由漏怪：preferred_seat 不可用则沿接力链改道（P1 漏怪 P2 缺席→P3）；全部不可用按 P3 到达扣血
+local function route_host_leak(payload, preferred_seat)
+	local order
+
+	if preferred_seat == 3 then
+		order = { 3 }
+	else
+		order = { 2, 3 }
+	end
+
+	for _, seat_id in ipairs(order) do
+		if try_send_leak_to_seat(seat_id, payload) then
+			_in_flight_leaks[payload.leak_id] = {
+				to_seat = seat_id,
+				from_seat = preferred_seat == 3 and 2 or 1,
+				payload = deep_copy(payload),
+				sent_at = now_ts(),
+				debug = false
+			}
+
+			return true
+		end
+	end
+
+	_in_flight_leaks[payload.leak_id] = nil
+	apply_terminal_leak_to_host(payload)
+
+	return false
+end
+
+--- 席位断线：清理指向该席位的在途漏怪并按接力链改道/按 P3 到达处理
+local function reroute_in_flight_after_disconnect(disconnected_seat)
+	local ids = {}
+
+	for id, entry in pairs(_in_flight_leaks) do
+		if type(entry) == "table" and entry.to_seat == disconnected_seat then
+			ids[#ids + 1] = id
+		end
+	end
+
+	table.sort(ids)
+
+	for _, id in ipairs(ids) do
+		local entry = _in_flight_leaks[id]
+
+		_in_flight_leaks[id] = nil
+
+		local payload = entry and entry.payload
+
+		if payload then
+			if disconnected_seat == 2 then
+				route_host_leak(payload, 3)
+			else
+				apply_terminal_leak_to_host(payload)
+			end
+		end
+	end
+end
+
+--- P1/P2 漏怪：P1 经 Host 路由到 P2/P3 并登记在途；P2 发 Host 由 Host 转发 P3
 function session.send_leak_payload(payload)
 	if not _net or type(payload) ~= "table" then
 		return false, "invalid payload"
@@ -1041,15 +1158,7 @@ function session.send_leak_payload(payload)
 			payload.leak_id = session.next_leak_id()
 		end
 
-		_in_flight_leaks[payload.leak_id] = true
-
-		local ok, err = send_to_seat(2, copy_leak_message(payload, "leak_forward"))
-
-		if not ok then
-			_in_flight_leaks[payload.leak_id] = nil
-
-			return false, err or "send to P2 failed"
-		end
+		route_host_leak(payload, 2)
 
 		return true
 	elseif _role == "client" and _seat_id == 2 and _host_peer then
@@ -1112,15 +1221,91 @@ function session.host_set_lives(lives)
 	return true
 end
 
+--- 测试：模拟对端已失联但 session 尚未处理 disconnect 事件时立即发生漏怪
+function session.debug_race_disconnect_and_leak(seat_id, payload)
+	if _role ~= "host" then
+		return false, "only host"
+	end
+
+	local seat = _seats[seat_id]
+
+	if not seat or not seat.peer then
+		return false, "seat peer missing"
+	end
+
+	pcall(seat.peer.disconnect, seat.peer, 0)
+
+	local ok_state, state = pcall(seat.peer.state, seat.peer)
+
+	if not payload.leak_id then
+		payload.leak_id = session.next_leak_id()
+	end
+
+	route_host_leak(payload, seat_id == 2 and 2 or 3)
+
+	return true, ok_state and state or "unknown"
+end
+
 function session.debug_add_in_flight(leak_id)
 	if _role == "host" then
-		_in_flight_leaks[tostring(leak_id or "debug")] = true
+		_in_flight_leaks[tostring(leak_id or "debug")] = {
+			to_seat = 0,
+			from_seat = 0,
+			payload = nil,
+			sent_at = now_ts(),
+			debug = true
+		}
 	end
 end
 
 function session.debug_remove_in_flight(leak_id)
 	if _role == "host" then
 		_in_flight_leaks[tostring(leak_id or "debug")] = nil
+	end
+end
+
+function session.test_broadcast_phase(name)
+	if _role ~= "host" then
+		return false
+	end
+
+	_test_phase = name
+	_test_phase_ack = {
+		[1] = name
+	}
+	broadcast({
+		type = "test_phase",
+		name = name
+	})
+
+	return true
+end
+
+function session.test_is_phase_acked(name)
+	if _role ~= "host" then
+		return false
+	end
+
+	for i = 2, 3 do
+		if not _seats[i].connected or _test_phase_ack[i] ~= name then
+			return false
+		end
+	end
+
+	return true
+end
+
+function session.get_test_phase()
+	return _test_phase
+end
+
+function session.ack_test_phase(name)
+	if _role == "client" and _host_peer and _seat_id and name ~= nil then
+		send_to_peer(_host_peer, {
+			type = "test_phase_ack",
+			name = name,
+			seat_id = _seat_id
+		})
 	end
 end
 
@@ -1228,7 +1413,6 @@ local function send_match_state(store)
 
 	broadcast({
 		type = "match_state",
-		lives = s.lives,
 		wave_group_number = s.wave_group_number or 0,
 		wave_group_total = s.wave_group_total or 0,
 		waves_finished = s.waves_finished == true,
@@ -1241,10 +1425,6 @@ local function apply_match_state(msg, store)
 
 	if not s then
 		return
-	end
-
-	if msg.lives ~= nil then
-		s.lives = msg.lives
 	end
 
 	if msg.wave_group_number ~= nil then
@@ -1398,6 +1578,8 @@ local function mark_seat_disconnected(seat_id)
 	if peer then
 		_peer_seat[peer] = nil
 	end
+
+	reroute_in_flight_after_disconnect(seat_id)
 
 	broadcast({
 		type = "peer_left",
@@ -1575,14 +1757,7 @@ local function handle_receive(ev, now)
 			local seat = get_seat_by_peer(ev.peer)
 
 			if seat and seat.seat_id == 2 and msg.leak_id then
-				_in_flight_leaks[msg.leak_id] = true
-
-				local ok, err = send_to_seat(3, copy_leak_message(msg, "leak_forward"))
-
-				if not ok then
-					_in_flight_leaks[msg.leak_id] = nil
-					log.error("forward P2 leak to P3 failed: %s", tostring(err))
-				end
+				route_host_leak(msg, 3)
 			end
 		end
 	elseif msg_type == "leak_ack" then
@@ -1617,6 +1792,18 @@ local function handle_receive(ev, now)
 	elseif msg_type == "victory" then
 		if _role == "client" then
 			apply_remote_victory(msg)
+		end
+	elseif msg_type == "test_phase" then
+		if _role == "client" then
+			_test_phase = msg.name
+		end
+	elseif msg_type == "test_phase_ack" then
+		if _role == "host" then
+			local seat = get_seat_by_peer(ev.peer)
+
+			if seat and msg.name ~= nil then
+				_test_phase_ack[seat.seat_id] = msg.name
+			end
 		end
 	elseif msg_type == "reject" then
 		if _role == "client" then
@@ -1785,6 +1972,28 @@ function session.update(dt)
 		local delta = tonumber(dt) or 0
 
 		if _role == "host" then
+			local expired = {}
+
+			for id, entry in pairs(_in_flight_leaks) do
+				if type(entry) == "table" and not entry.debug and entry.sent_at and now - entry.sent_at > IN_FLIGHT_TIMEOUT then
+					expired[#expired + 1] = id
+				end
+			end
+
+			if #expired > 0 then
+				table.sort(expired)
+
+				for _, id in ipairs(expired) do
+					local entry = _in_flight_leaks[id]
+
+					_in_flight_leaks[id] = nil
+
+					if entry and entry.payload then
+						apply_terminal_leak_to_host(entry.payload)
+					end
+				end
+			end
+
 			_match_state_timer = _match_state_timer + delta
 
 			if _match_state_timer >= MATCH_STATE_INTERVAL then

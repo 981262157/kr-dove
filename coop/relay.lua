@@ -116,6 +116,7 @@ function relay.build_payload(entity, leak_id)
 		hp_max = hp_max,
 		origin_pi = entity.coop_origin_pi,
 		origin_spi = entity.coop_origin_spi,
+		lives_cost = entity.enemy and entity.enemy.lives_cost or nil,
 		spawn_data = sanitize(entity.spawn_data)
 	}
 end

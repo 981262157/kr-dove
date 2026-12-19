@@ -123,11 +123,17 @@ function net:send(peer, message, channel, unreliable)
 		return false, "encode failed: " .. tostring(raw)
 	end
 
+	local ok_state, state = pcall(peer.state, peer)
+
+	if ok_state and state ~= nil and state ~= "connected" then
+		return false, "peer not connected: " .. tostring(state)
+	end
+
 	local ch = tonumber(channel) or net.CHANNEL_RELIABLE
 	local flags = unreliable and "unreliable" or "reliable"
 	local ok, sent = pcall(peer.send, peer, raw, ch, flags)
 
-	if not ok or sent == false then
+	if not ok or sent == false or sent == nil or (type(sent) == "number" and sent < 0) then
 		return false, "send failed: " .. tostring(sent)
 	end
 
@@ -145,9 +151,7 @@ function net:broadcast(message, except_peer, channel, unreliable)
 	for _, peer in ipairs(self.peers) do
 		if peer ~= except_peer then
 			local connected = true
-			local ok_state, state = pcall(function()
-				return peer:get_state()
-			end)
+			local ok_state, state = pcall(peer.state, peer)
 
 			if ok_state and state ~= nil then
 				connected = state == "connected"

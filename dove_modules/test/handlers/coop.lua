@@ -601,6 +601,64 @@ function handler.expect(harness, args)
 end
 
 --- Phase 2 测试辅助命令
+function handler.test_disconnect_race(harness, args)
+	local payload = {
+		template_name = args.template or "enemy_bandit",
+		hp = tonumber(args.hp) or 1,
+		hp_max = tonumber(args.hp_max) or 50,
+		origin_pi = tonumber(args.origin_pi) or 1,
+		origin_spi = tonumber(args.origin_spi) or 2,
+		lives_cost = tonumber(args.lives_cost) or 1
+	}
+	local ok, info = coop.debug_race_disconnect_and_leak(tonumber(args.seat_id) or 2, payload)
+
+	if not ok then
+		error("coop_test_disconnect_race failed: " .. tostring(info))
+	end
+
+	return {
+		race_injected = true,
+		peer_state = tostring(info),
+		in_flight_count = coop.get_in_flight_count()
+	}
+end
+
+function handler.test_barrier(harness, args)
+	local name = args.name or "barrier"
+	local timeout_ms = tonumber(args.timeout_ms) or 20000
+	local deadline = love.timer.getTime() + timeout_ms / 1000
+
+	if coop.is_host() then
+		coop.test_broadcast_phase(name)
+
+		while not coop.test_is_phase_acked(name) do
+			harness:step_once()
+
+			if love.timer.getTime() >= deadline then
+				error("coop_test_barrier timeout (host): " .. tostring(name))
+			end
+
+			love.timer.sleep(0.001)
+		end
+	else
+		while coop.get_test_phase() ~= name do
+			harness:step_once()
+
+			if love.timer.getTime() >= deadline then
+				error("coop_test_barrier timeout (client): " .. tostring(name))
+			end
+
+			love.timer.sleep(0.001)
+		end
+
+		coop.ack_test_phase(name)
+	end
+
+	return {
+		barrier = name
+	}
+end
+
 function handler.test_quiet(harness, args)
 	if not harness.autoplay then
 		harness.autoplay = {

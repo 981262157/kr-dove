@@ -120,8 +120,9 @@ $hostBody = @"
 {"id":7.1,"cmd":"tick","args":{"n":1}}
 {"id":7.2,"cmd":"coop_test_dismiss_ui","args":{}}
 {"id":8,"cmd":"tick","args":{"n":300}}
-{"id":8.1,"cmd":"coop_expect","args":{"wave_group_number":1}}
+{"id":8.1,"cmd":"coop_wait","args":{"wave_group_number":1,"timeout_ms":20000}}
 {"id":9,"cmd":"coop_expect","args":{"enemy_min":1}}
+{"id":9.5,"cmd":"coop_test_barrier","args":{"name":"o3_done","timeout_ms":30000}}
 {"id":10,"cmd":"coop_test_stop_waves","args":{}}
 {"id":11,"cmd":"coop_test_clear_enemies","args":{}}
 {"id":12,"cmd":"tick","args":{"n":3}}
@@ -155,12 +156,35 @@ $hostBody = @"
 {"id":34,"cmd":"coop_wait","args":{"lives":0,"timeout_ms":15000}}
 {"id":35,"cmd":"coop_wait","args":{"victory":false,"timeout_ms":15000}}
 {"id":36,"cmd":"coop_expect","args":{"lives":0,"gold":700,"victory":false,"enemy_count_zero":true,"state":"IN_GAME"}}
-{"id":37,"cmd":"wait","args":{"ms":1200}}
-{"id":38,"cmd":"quit"}
+{"id":37,"cmd":"wait","args":{"ms":800}}
+{"id":38,"cmd":"coop_test_reset_outcome","args":{"reset_waves":true,"lives":20}}
+{"id":39,"cmd":"coop_test_set_lives","args":{"n":20}}
+{"id":40,"cmd":"coop_test_barrier","args":{"name":"race_ready","timeout_ms":20000}}
+{"id":41,"cmd":"coop_test_disconnect_race","args":{"seat_id":2,"template":"enemy_bandit","pi":1,"spi":2,"hp":1,"hp_max":50,"origin_pi":1,"origin_spi":2}}
+{"id":42,"cmd":"coop_wait","args":{"in_flight_count":0,"timeout_ms":10000}}
+{"id":43,"cmd":"coop_wait","args":{"lives":19,"timeout_ms":15000}}
+{"id":44,"cmd":"coop_expect","args":{"lives":19,"enemy_count_zero":true,"in_flight_count":0}}
+{"id":45,"cmd":"wait","args":{"ms":800}}
+{"id":46,"cmd":"quit"}
 "@
 $hostBody | Set-Content -Path $hostScript -Encoding ASCII
 
 function New-ClientScript([string]$name, [string]$hero, [int]$seat) {
+    if ($seat -eq 2) {
+        $raceTail = '{"id":27,"cmd":"wait","args":{"ms":6000}}' + "`n" + '{"id":28,"cmd":"quit"}'
+    } else {
+        $raceTail = @'
+{"id":27,"cmd":"coop_wait_enemy","args":{"template":"enemy_bandit","hp":1,"hp_max":50,"origin_pi":1,"origin_spi":2,"timeout_ms":20000}}
+{"id":28,"cmd":"coop_expect_enemy","args":{"template":"enemy_bandit","hp":1,"hp_max":50,"pi":1,"spi":2,"origin_pi":1,"origin_spi":2,"patched":true}}
+{"id":29,"cmd":"coop_test_move_enemies_to_goal","args":{}}
+{"id":30,"cmd":"tick","args":{"n":3}}
+{"id":31,"cmd":"coop_wait","args":{"lives":19,"timeout_ms":15000}}
+{"id":32,"cmd":"coop_expect","args":{"lives":19,"enemy_count_zero":true}}
+{"id":33,"cmd":"wait","args":{"ms":800}}
+{"id":34,"cmd":"quit"}
+'@
+    }
+
     $body = @"
 {"id":1,"cmd":"coop_join","args":{"host":"127.0.0.1","port":$port,"nickname":"$name","hero":"$hero"}}
 {"id":2,"cmd":"coop_wait","args":{"state":"LOADING","timeout_ms":30000}}
@@ -168,8 +192,9 @@ function New-ClientScript([string]$name, [string]$hero, [int]$seat) {
 {"id":4,"cmd":"coop_test_quiet","args":{}}
 {"id":5,"cmd":"coop_expect","args":{"state":"IN_GAME","seat_id":$seat,"config_applied":true,"config":{"gen_id":"kr1","level_idx":7}}}
 {"id":6,"cmd":"tick","args":{"n":300}}
-{"id":6.1,"cmd":"coop_expect","args":{"wave_group_number":1}}
+{"id":6.1,"cmd":"coop_wait","args":{"wave_group_number":1,"timeout_ms":20000}}
 {"id":7,"cmd":"coop_expect","args":{"enemy_count_zero":true}}
+{"id":7.5,"cmd":"coop_test_barrier","args":{"name":"o3_done","timeout_ms":30000}}
 {"id":8,"cmd":"coop_wait_enemy","args":{"template":"enemy_bandit","hp":1,"hp_max":50,"origin_pi":1,"origin_spi":2,"timeout_ms":20000}}
 {"id":9,"cmd":"coop_expect_enemy","args":{"template":"enemy_bandit","hp":1,"hp_max":50,"pi":1,"spi":2,"origin_pi":1,"origin_spi":2,"patched":true}}
 {"id":10,"cmd":"coop_expect","args":{"lives":20,"gold":700}}
@@ -187,8 +212,10 @@ function New-ClientScript([string]$name, [string]$hero, [int]$seat) {
 {"id":22,"cmd":"tick","args":{"n":3}}
 {"id":23,"cmd":"coop_wait","args":{"victory":false,"timeout_ms":15000}}
 {"id":24,"cmd":"coop_expect","args":{"lives":0,"gold":700,"victory":false,"enemy_count_zero":true}}
-{"id":25,"cmd":"wait","args":{"ms":1000}}
-{"id":26,"cmd":"quit"}
+{"id":25,"cmd":"coop_wait","args":{"lives":20,"timeout_ms":15000}}
+{"id":25.1,"cmd":"coop_test_reset_outcome","args":{"lives":20}}
+{"id":26,"cmd":"coop_test_barrier","args":{"name":"race_ready","timeout_ms":20000}}
+$raceTail
 "@
     return $body
 }
@@ -254,6 +281,10 @@ foreach ($inst in $instances) {
     }
     if ($inst.Name -eq "host" -and $text -notmatch '"in_flight_blocked":true') {
         Write-Host "[FAIL] $($inst.Name) missing victory in-flight guard result" -ForegroundColor Red
+        $instFailed = $true
+    }
+    if ($inst.Name -eq "host" -and $text -notmatch '"race_injected":true') {
+        Write-Host "[FAIL] $($inst.Name) missing disconnect-race in-flight result" -ForegroundColor Red
         $instFailed = $true
     }
     if ($text -notmatch '"state":"IN_GAME"') {

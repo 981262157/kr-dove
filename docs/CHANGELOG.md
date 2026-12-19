@@ -14,6 +14,15 @@
 - 自检结果：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 2` 退出码 `0`；`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 1` 回归退出码 `0`（Phase 1 用例全部通过）；`luacheck` 未安装、无独立 `lua/luajit` CLI 仍按脚本约定 SKIP。
 - 环境说明：无头测试仍依赖本地占位 DDS（缺失时由测试脚本按 `.bin` 清单生成，已 gitignore）；真实运行需同步完整美术资源。
 
+### Phase 2 Round 1 打回修复（kr-agent2）
+- 修复 P1-2（验收脚本竞态）：`tests/coop/phase2_relay.ps1` 将客户端/房主发波后的立即 `coop_expect wave_group_number=1` 改为 `coop_wait wave_group_number=1`；新增测试阶段屏障命令 `coop_test_barrier`（session `test_phase` / `test_phase_ack` 握手，客户端仅在到达屏障命令后才回报 ACK），在 O-3 阶段后等待三端完成断言再 `stop_waves`，消除进程间时序竞态；连续多轮复跑 `verify.ps1 -Phase 2` 全部 PASS。
+- 修复 P2-3（断线竞态漏怪进入虚空/在途卡死）：
+  - `coop/net.lua`：`net:send` 改用 lua-enet 实际的 `peer:state()` 校验 `connected`（原 `get_state` 不存在导致校验失效），并将 `peer:send` 返回 `< 0` 判定为失败；广播同样使用 `peer:state()`。
+  - `coop/session.lua`：`_in_flight_leaks` 改为记录 `{to_seat, from_seat, payload, sent_at, debug}`；Host 漏怪路由 `route_host_leak` 按接力链尝试目标席位（P1 漏怪 P2 不可达/发送失败时改发 P3；P3 不可达或全部失败时按 P3 到达扣全队共享生命并广播 `lives_sync`，且不登记/清理在途）；`mark_seat_disconnected` 清理并改道指向断线席位的在途漏怪（seat2→seat3，seat3→按 P3 到达扣血）；在途漏怪增加 10s 超时兜底按 P3 到达处理；`LEAK_ACK` 正常清理；确保断线后 `can_host_victory` 不会被永久阻断。
+  - `match_state` 不再携带 `lives`（生命值仅由顺序可靠的 `lives_spend` → `lives_sync` / `host_set_lives` / 兜底扣血同步），避免周期广播旧 `lives` 覆盖 P3 本地扣血。
+  - 回归用例：`tests/coop/phase2_relay.ps1` 末尾新增断线竞态阶段（`coop_test_disconnect_race`：模拟 seat2 `disconnecting` 状态但 session 尚未处理 disconnect 时立即漏怪 → 改发 P3、在途清零、P3 到达扣血 20→19，三端无卡死）；新增测试命令 `coop_test_disconnect_race`、`coop_test_barrier` 并注册。
+- 自检结果（Round 2 提测前）：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 2` 连续 6 轮退出码 `0`（PASS）；`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 1` 退出码 `0`（PASS）；`luacheck` / 独立 `lua` CLI 仍按约定 SKIP。
+
 ### Phase 1：底座准备与局域网房间联调（kr-agent2）
 - 环境与基线：保留 `docs/`、`scripts/`、`tests/`、`.luacheckrc` 拉取 `CrazySpottedDove/KingdomRushDove` 基线；本机 LÖVE 11.5 可被 `scripts/verify.ps1` 检测。
 - 新增 `coop/net.lua`：基于 lua-enet 的 Host/Client 生命周期、JSON 消息收发、可靠/不可靠通道（Channel 0 可靠 / Channel 1 不可靠预留）、非阻塞事件轮询与 peer 连接表维护。
