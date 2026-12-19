@@ -770,7 +770,7 @@ end
 function game:draw()
 	self:draw_game()
 
-	if coop.is_active() then
+	if coop.is_active() or coop.get_state() == "ENDED" then
 		coop_ui.draw(self)
 	end
 end

@@ -442,7 +442,7 @@ function autoplay.step_game(harness)
 
 	coop.update(TICK_LENGTH)
 
-	if not coop.is_active() then
+	if not coop.is_active() and coop.get_state() ~= "ENDED" then
 		store.paused = false
 	end
 

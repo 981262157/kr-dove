@@ -68,6 +68,10 @@ local function enemy_matches(e, args)
 		return false
 	end
 
+	if args.lives_cost ~= nil and (e.enemy and e.enemy.lives_cost) ~= tonumber(args.lives_cost) then
+		return false
+	end
+
 	return true
 end
 
@@ -96,7 +100,9 @@ function handler.host(harness, args)
 		nickname = args.nickname,
 		hero = args.hero,
 		heroes = args.heroes,
-		config = args.config
+		config = args.config,
+		discovery_port = args.discovery_port,
+		room_name = args.room_name
 	})
 
 	if not ok then
@@ -764,6 +770,43 @@ function handler.expect(harness, args)
 		error("spectate remote frames missing hp_ratio")
 	end
 
+	if args.notice_contains then
+		local econ = require("coop.economy")
+		local found = tostring(snap.notice or ""):find(tostring(args.notice_contains), 1, true) ~= nil
+
+		if not found then
+			for _, text in ipairs(econ.get_toasts()) do
+				if tostring(text):find(tostring(args.notice_contains), 1, true) then
+					found = true
+
+					break
+				end
+			end
+		end
+
+		if not found then
+			error("notice not containing: " .. tostring(args.notice_contains) .. " (notice=" .. tostring(snap.notice) .. ")")
+		end
+	end
+
+	if args.store_paused ~= nil then
+		if not game or (game.store.paused == true) ~= (args.store_paused == true) then
+			error("store_paused mismatch: got " .. tostring(game and game.store.paused))
+		end
+	end
+
+	if args.level_boss_template then
+		local boss = game and game.store and game.store.level and game.store.level.boss
+
+		if not boss or boss.template_name ~= args.level_boss_template then
+			error("level boss template mismatch: got " .. tostring(boss and boss.template_name))
+		end
+
+		if args.level_boss_lives_cost ~= nil and (not boss.enemy or boss.enemy.lives_cost ~= tonumber(args.level_boss_lives_cost)) then
+			error("level boss lives_cost mismatch: got " .. tostring(boss.enemy and boss.enemy.lives_cost))
+		end
+	end
+
 	if args.miners_gold_ts ~= nil or args.miners_rush_acum ~= nil then
 		if not game or not game.store or not game.store.towers or not game.store.towers[99999] then
 			error("fake miners tower missing")
@@ -939,11 +982,15 @@ function handler.test_clear_enemies(harness, args)
 	local count = 0
 
 	for _, e in ipairs(list_enemies(store)) do
-		simulation:queue_remove_entity(e)
-		count = count + 1
+		if enemy_matches(e, args) then
+			simulation:queue_remove_entity(e)
+			count = count + 1
+		end
 	end
 
-	store.pending_inserts = {}
+	if args.template == nil and args.hp == nil and args.hp_max == nil and args.pi == nil then
+		store.pending_inserts = {}
+	end
 
 	return {
 		removed = count
@@ -1016,7 +1063,7 @@ function handler.test_move_enemies_to_goal(harness, args)
 	local moved = 0
 
 	for _, e in ipairs(list_enemies(store)) do
-		if e.nav_path and e.enemy and e.enemy.remove_at_goal_line ~= false then
+		if e.nav_path and e.enemy and e.enemy.remove_at_goal_line ~= false and enemy_matches(e, args) then
 			local pi = e.nav_path.pi
 			local end_node = P.path_end_node[pi] or #P.paths[pi]
 			e.nav_path.ni = end_node
@@ -1629,6 +1676,207 @@ function handler.test_spectate_stream_check(harness, args)
 		stream_rate = rate,
 		frames_sent = sent,
 		seconds = ticks * TICK_LENGTH
+	}
+end
+
+function handler.discovery_start(harness, args)
+	local coop = require("coop.session")
+	local ok, err = coop.start_discovery(args.port)
+
+	if not ok then
+		error("coop_discovery_start failed: " .. tostring(err))
+	end
+
+	return {
+		started = true,
+		port = tonumber(args.port) or 22124
+	}
+end
+
+function handler.discovery_wait(harness, args)
+	local coop = require("coop.session")
+	local json = require("lib.json")
+	local timeout_ms = tonumber(args.timeout_ms) or 15000
+	local deadline = love.timer.getTime() + timeout_ms / 1000
+
+	while true do
+		harness:step_once()
+		local rooms = coop.get_discovered_rooms()
+
+		if #rooms > 0 then
+			return {
+				met = true,
+				rooms = rooms
+			}
+		end
+
+		if love.timer.getTime() >= deadline then
+			error("coop_discovery_wait timeout: " .. json.encode(args))
+		end
+
+		love.timer.sleep(0.005)
+	end
+end
+
+function handler.join_discovered(harness, args)
+	ensure_slot()
+	local coop = require("coop.session")
+	local rooms = coop.get_discovered_rooms()
+
+	if #rooms == 0 then
+		error("no discovered rooms to join")
+	end
+
+	local chosen = nil
+	local prefer_port = tonumber(args.room_port or args.host_port)
+
+	for _, room in ipairs(rooms) do
+		if not prefer_port or tonumber(room.port) == prefer_port then
+			chosen = room
+
+			break
+		end
+	end
+
+	if not chosen then
+		error("discovered room not found for port " .. tostring(prefer_port))
+	end
+
+	local ok, err = coop.join(chosen.ip, chosen.port, {
+		nickname = args.nickname,
+		hero = args.hero,
+		heroes = args.heroes
+	})
+
+	if not ok then
+		error("coop_join_discovered failed: " .. tostring(err))
+	end
+
+	return {
+		joined = true,
+		ip = chosen.ip,
+		port = chosen.port,
+		room = chosen,
+		state = coop.get_room_state()
+	}
+end
+
+function handler.death_spawn_origin(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local store = game.store
+	local template = args.template or "enemy_orc_rider"
+	local parent = nil
+
+	for _, e in ipairs(list_enemies(store)) do
+		if e.template_name == template then
+			parent = e
+
+			break
+		end
+	end
+
+	if not parent then
+		error("death spawn parent not found: " .. tostring(template))
+	end
+
+	local SU = require("all.script_utils")
+	SU.do_death_spawns(store, parent)
+
+	return {
+		spawned = true,
+		parent_id = parent.id,
+		parent_origin_pi = parent.coop_origin_pi,
+		parent_origin_spi = parent.coop_origin_spi,
+		child_template = parent.death_spawns and parent.death_spawns.name or nil
+	}
+end
+
+function handler.host_announce_leave(harness, args)
+	local coop = require("coop.session")
+	coop.host_announce_leave()
+
+	return {
+		announced = true
+	}
+end
+
+--- 真实硬杀窗口回归：等待外部标记文件时不 pump 网络，随后直接在同进程仿真 tick 触发漏怪
+function handler.wait_file_window_leak(harness, args)
+	local util = require("dove_modules.test.util")
+	local game = util.require_game(harness)
+	local store = game.store
+	local coop = require("coop.session")
+	local relay = require("coop.relay")
+	local E = require("entity_db")
+	local P = require("path_db")
+	local file_path = args.file
+
+	if not file_path then
+		error("wait_file_window_leak requires file")
+	end
+
+	local deadline = love.timer.getTime() + (tonumber(args.timeout_ms) or 15000) / 1000
+
+	while true do
+		local f = io.open(file_path, "rb")
+
+		if f then
+			f:close()
+
+			break
+		end
+
+		if love.timer.getTime() >= deadline then
+			error("wait_file_window_leak marker timeout: " .. tostring(file_path))
+		end
+
+		love.timer.sleep(0.002)
+	end
+
+	-- 此时对端进程已被硬杀，但本端尚未 service ENet（session.update 未被调用）
+	local template = args.template or "enemy_bandit"
+	local e = E:create_entity(template)
+
+	if not e then
+		error("template not found: " .. tostring(template))
+	end
+
+	local pi = tonumber(args.pi) or 1
+	local spi = tonumber(args.spi) or 1
+	local end_node = P.path_end_node[pi] or #P.paths[pi]
+
+	e.nav_path.pi = pi
+	e.nav_path.spi = spi
+	e.nav_path.ni = math.max(1, end_node - 1)
+	relay.attach_origin_path(e, pi, spi)
+
+	local pos = P:node_pos(pi, spi, e.nav_path.ni)
+
+	if pos and e.pos then
+		e.pos.x, e.pos.y = pos.x, pos.y
+	end
+
+	e.health.hp_max = tonumber(args.hp_max) or 50
+	e.health.hp = tonumber(args.hp) or 1
+	e.health.patched = true
+
+	store.paused = false
+	simulation:queue_insert_entity(e)
+	-- 第一次仅完成实体插入（main_script.insert 需要合法的下一节点）
+	simulation:update(TICK_LENGTH)
+	-- 第二次直接把节点推到终点后，直接在同进程 simulation tick 触发漏怪（期间不 pump 网络）
+	e.nav_path.ni = end_node + 10
+	simulation:update(TICK_LENGTH)
+
+	local snap = coop.get_room_state()
+
+	return {
+		window_leak_injected = true,
+		in_flight_count = snap.in_flight_count,
+		leak_id = snap.in_flight_leaks and snap.in_flight_leaks[1] or nil,
+		connected_count = snap.connected_count,
+		template = template
 	}
 end
 

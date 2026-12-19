@@ -215,7 +215,7 @@ function ui.draw(game)
 	local session = get_session()
 	local econ = get_economy()
 
-	if not session or not session.is_active() then
+	if not session or (not session.is_active() and session.get_state() ~= "ENDED") then
 		return
 	end
 

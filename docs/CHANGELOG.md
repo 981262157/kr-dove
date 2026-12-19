@@ -4,6 +4,24 @@
 
 ## [Unreleased]
 
+### Phase 4：Boss/特殊关验证、局域网搜房与全量回归收尾（kr-agent2）
+- Git 流程：先提交 Phase 3 测试报告（docs/TEST_REPORT_phase3.md，04a9f30）到 feat/phase3 并合并回 master，再从 master 切出 feat/phase4 分支开发。
+- Boss/特殊剧情关边界验证（PRD F3.3 + TRD Phase 4）：
+  - 选用 kr1 第 12 关（Veznan Boss 关，`level.update` 动态创建 `eb_veznan`）三端无头加载：确认三端均同步触发 `level.update` 并在各自 `store.level.boss` 生成 `eb_veznan`（`lives_cost=20`）。
+  - 运行时验证 `eb_veznan`（Boss 实体，`lives_cost=20`）按残血（1 HP / 50 max）从 P1→P2→P3 完整接力，P3 终点扣 20 共享生命（20→0）并广播同步判负，三端 `gold` 保持 1300 不变、`in_flight_count=0`，未破坏接力或卡死胜负判定。
+  - 补齐 O-7：运行时断言 `enemy_orc_rider` 死亡分裂出的 `enemy_orc_armored_mad` 子单位继承母体不可变出生起点（`origin_pi=2, origin_spi=1`，母体经 pi=2 出怪），验证 `SU.do_death_spawns` 的 origin 继承逻辑。
+- 局域网 UDP 广播自动搜房（`coop/discovery.lua`，基于 luasocket）：
+  - Host `LOBBY` 阶段每 1s 通过 UDP 广播房间摘要（`magic/name/host_name/port/level_idx/connected/max_players`）到发现端口（默认 `22124`，可传 `discovery_port`）；发送 255.255.255.255 广播与本机回环兜底，接收端按游戏端口去重并以 5s TTL 过期。
+  - Client 支持 `start_discovery` 监听、周期 poll 自动发现房间列表与一键 `join_discovered` 加入；原有 IP 直连 `coop_join` 完全保留。
+  - 新增测试命令 `coop_discovery_start` / `coop_discovery_wait` / `coop_join_discovered`；Phase 4 脚本中 P2/P3 通过 UDP 广播发现房间并一键加入（保留直连回归由 Phase 1~3 覆盖）。
+- 断线/房主退出优雅提示与真实硬杀回归（O-8）：
+  - `coop/session.lua` 新增 `notify` 通知与 HUD 结束态提示：席位掉线（`peer_left`/心跳超时）弹出 `PX disconnected` Toast/HUD；房主 `bye`/断开/心跳超时进入 `ENDED`（`host_left` / `host_disconnected` / `heartbeat_timeout`）并提示 `Host left the room` / `Host disconnected` / `Host connection lost (timeout)`，同时冻结本地战场（`store.paused=true`）；`game:draw`/`coop/ui.lua` 在 `ENDED` 仍绘制结束态 HUD 摘要与提示（按钮禁用）。
+  - 新增 `session.host_announce_leave()` / `coop_host_announce_leave` 支持房主优雅广播退出。
+  - 新增 `coop_test_wait_file_window_leak`：Host 在收到外部硬杀标记文件期间不 pump ENet，直接在同进程 simulation tick 将残血怪推到终点触发漏怪，验证真实硬杀窗口内漏怪先进入在途（目的 P2）后由 6s 心跳断线检出触发 `reroute_in_flight_after_disconnect` 改道 P3、P3 接手到达终点扣血 20→19、`in_flight_count` 清零；`tests/coop/phase4_polish.ps1` 通过真实 `taskkill /F /T /PID` 杀掉 P2 进程树完成端到端验证（连续复跑 PASS）；房主随后广播退出，P3 验证 `ENDED(host_left)`、`Host` 提示与 `store_paused=true`。
+- 联机使用说明：新增 `docs/COOP_GUIDE.md`（启动准备、三开方式、建房间/发现/一键加入/IP 直连、HUD 操作、分红比例与 100G 互转、提前召波、观战只读与后台仿真、接力/胜负规则、断线与房主退出处理）。
+- 自动化验收：新增 `tests/coop/phase4_polish.ps1`，包含 Scenario A（Boss 特殊关 + O-7 分裂继承）与 Scenario B（UDP 发现 + 真实硬杀窗口漏怪改道/清零 + 房主退出 HUD）；测试命令补齐 `coop_test_death_spawn_origin`、`coop_test_clear_enemies`/`move_enemies_to_goal` 过滤、`coop_expect` 的 notice/store_paused/level_boss 检查。
+- 自检结果：`powershell -ExecutionPolicy Bypass -File scripts/verify.ps1 -Phase 4` 连续 3 轮 PASS；`-Phase 3`、`-Phase 2`、`-Phase 1` 全部退出码 `0`；纯 Lua Unit Tests 经 LÖVE `--unit-test` 执行 PASS；`luacheck` 未安装仍按约定 SKIP。环境说明：无头测试 DDS 占位由脚本按 `.bin` 清单生成本地文件（gitignore）。
+
 ### Phase 3：动态经济系统与按需只读观战（kr-agent2）
 - Git 流程：先将 Phase 2 测试报告（docs/TEST_REPORT_phase2.md）提交到 feat/phase2 并合并回 master（3c46ce8），再从 master 切出 feat/phase3 分支开发。
 - 动态经济 `coop/economy.lua`：

@@ -4,6 +4,7 @@ local net = require("coop.net")
 local log = require("lib.klua.log"):new("coop_session")
 local economy = require("coop.economy")
 local spectate = require("coop.spectate")
+local discovery = require("coop.discovery")
 
 local session = {}
 
@@ -75,6 +76,9 @@ local _local_spectate_target = nil
 local _peer_summaries = {}
 local _summary_timer = 0
 local _local_danger_until = 0
+local _notice = nil
+local _notice_until = 0
+local _discovery_room_name = ""
 local SUMMARY_INTERVAL = 0.5
 local MATCH_STATE_INTERVAL = 0.1
 local IN_FLIGHT_TIMEOUT = 10.0
@@ -319,6 +323,10 @@ local function reset_relay_state()
 	_peer_summaries = {}
 	_summary_timer = 0
 	_local_danger_until = 0
+	_notice = nil
+	_notice_until = 0
+	_discovery_room_name = ""
+	discovery.reset()
 end
 
 local function get_seat_by_peer(peer)
@@ -564,6 +572,7 @@ function session.host_start(opts)
 	_net = net_obj
 	_role = "host"
 	_state = session.STATE_LOBBY
+	_discovery_room_name = opts.room_name or ((opts.nickname or "P1") .. "'s room")
 	_seat_id = 1
 	_port = port
 	_host_ip = "0.0.0.0"
@@ -610,6 +619,7 @@ function session.host_start(opts)
 	seat1.ready = true
 	seat1.connected = true
 	seat1.last_seen = now_ts()
+	discovery.start_host(opts.discovery_port, _discovery_room_name)
 
 	return true
 end
@@ -942,6 +952,8 @@ function session.on_game_start(store)
 	spectate.set_target_seat(nil)
 	_peer_summaries = {}
 	_summary_timer = 0
+	_notice = nil
+	_notice_until = 0
 
 	apply_speed_to_game(_speed_factor)
 	apply_pause_to_game(_paused)
@@ -1034,6 +1046,40 @@ function session.host_set_paused(paused)
 	})
 
 	return true
+end
+
+function session.notify(text, duration)
+	if not text or text == "" then
+		return
+	end
+
+	_notice = tostring(text)
+	_notice_until = now_ts() + (tonumber(duration) or 4.0)
+	economy.add_toast(_notice, tonumber(duration) or 4.0)
+end
+
+function session.get_notice()
+	return _notice or ""
+end
+
+function session.host_announce_leave()
+	if _role == "host" then
+		broadcast({
+			type = "bye"
+		})
+	end
+
+	return true
+end
+
+function session.start_discovery(discovery_port)
+	return discovery.start_client(discovery_port)
+end
+
+function session.get_discovered_rooms()
+	discovery.poll()
+
+	return discovery.get_rooms()
 end
 
 function session.mark_danger(duration)
@@ -1270,6 +1316,34 @@ end
 
 function session.get_spectate_target()
 	return _local_spectate_target
+end
+
+local function handle_host_lost(reason)
+	if _state == session.STATE_ENDED then
+		return
+	end
+
+	_state = session.STATE_ENDED
+	_ended_reason = reason
+
+	local msg
+
+	if reason == "host_left" then
+		msg = "Host left the room"
+	elseif reason == "heartbeat_timeout" then
+		msg = "Host connection lost (timeout)"
+	else
+		msg = "Host disconnected"
+	end
+
+	session.notify(msg, 5.0)
+
+	local store = get_game_store()
+
+	if store then
+		store.paused = true
+		store.coop_ended_reason = reason
+	end
 end
 
 function session.send_spectate_frame(watcher_seat, msg)
@@ -1858,6 +1932,7 @@ local function mark_seat_disconnected(seat_id)
 	end
 
 	spectate.on_unsubscribe(seat_id)
+	session.notify("P" .. tostring(seat_id) .. " disconnected", 4.0)
 	reroute_in_flight_after_disconnect(seat_id)
 
 	broadcast({
@@ -1878,8 +1953,7 @@ local function handle_disconnect(ev, now)
 		end
 	elseif _role == "client" and ev.peer == _host_peer then
 		if _state ~= session.STATE_CONNECTING and _state ~= session.STATE_ENDED then
-			_state = session.STATE_ENDED
-			_ended_reason = "host_disconnected"
+			handle_host_lost("host_disconnected")
 		end
 	end
 end
@@ -1992,6 +2066,7 @@ local function handle_receive(ev, now)
 				_seats[sid].connected = false
 				_seats[sid].ready = false
 				_seats[sid].peer = nil
+				session.notify("P" .. tostring(sid) .. " disconnected", 4.0)
 			end
 		end
 	elseif msg_type == "speed" then
@@ -2185,8 +2260,7 @@ local function handle_receive(ev, now)
 				mark_seat_disconnected(seat.seat_id)
 			end
 		elseif _role == "client" then
-			_state = session.STATE_ENDED
-			_ended_reason = "host_left"
+			handle_host_lost("host_left")
 		end
 	end
 end
@@ -2231,6 +2305,10 @@ end
 --- 每帧/每 tick 调用：非阻塞轮询 ENet、处理心跳与断线超时
 function session.update(dt)
 	local now = now_ts()
+
+	if discovery.get_mode() == "client" then
+		discovery.poll()
+	end
 
 	if not _net then
 		return
@@ -2303,6 +2381,26 @@ function session.update(dt)
 		return
 	end
 
+	if _role == "host" and _state == session.STATE_LOBBY then
+		local connected = 0
+
+		for i = 1, 3 do
+			if _seats[i] and _seats[i].connected then
+				connected = connected + 1
+			end
+		end
+
+		local cfg = _match_cfg or DEFAULT_CONFIG
+
+		discovery.host_publish({
+			name = _discovery_room_name,
+			host_name = _seats[1] and _seats[1].nickname or "Host",
+			port = _port,
+			level_idx = cfg.level_idx or 1,
+			connected = connected
+		}, false)
+	end
+
 	if now - _last_ping >= HEARTBEAT_INTERVAL then
 		_last_ping = now
 
@@ -2330,8 +2428,7 @@ function session.update(dt)
 		end
 	else
 		if _host_peer and now - _host_last_seen > PEER_TIMEOUT then
-			_state = session.STATE_ENDED
-			_ended_reason = "heartbeat_timeout"
+			handle_host_lost("heartbeat_timeout")
 		end
 	end
 
@@ -2470,7 +2567,9 @@ function session.get_room_state()
 		economy = economy.get_state(),
 		spectate = spectate.get_state(),
 		peer_summaries = session.get_peer_summaries(),
-		local_spectate_target = _local_spectate_target or 0
+		local_spectate_target = _local_spectate_target or 0,
+		notice = _notice or "",
+		notice_until = _notice_until or 0
 	}
 end
 
@@ -2489,6 +2588,14 @@ function session.get_room_summary_lines()
 	end
 
 	lines[#lines + 1] = string.format("Room %s | speed %gx%s", _state, _speed_factor, _paused and " | PAUSED" or "")
+
+	if _state == session.STATE_ENDED then
+		lines[#lines + 1] = string.format("Match ended: %s", tostring(_ended_reason or "ended"))
+
+		if _notice then
+			lines[#lines + 1] = "Hint: " .. _notice
+		end
+	end
 
 	if _state == session.STATE_IN_GAME then
 		local store = get_game_store()
