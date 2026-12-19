@@ -70,12 +70,21 @@
 | **全量回归：Phase 1~4** | ✅ PASS |
 
 ## 六、追加减验：fix/remove-startup-quiz @ 05476c9（2026-12-19，PASS）
-
 > Gate 后追加小修复：main.lua 启动链移除 must_read 首启答题页与 update_manager 联网更新（后者曾按远端 hash 覆盖本地联机源码）。
 
 - **diff 审查**：仅移除 loader 两条目与两个 load 函数，launcher/settings/director/存档/联机逻辑零改动；残留 must_read/update_manager 引用仅在旧版本 changelog 数据文件（未加载）与休眠模块本身，启动链不再触达。
 - **复跑**：`verify.ps1 -Phase 5` ×3 全 PASS —— 真窗口冒烟改为 `-skip_settings` 启动（不再依赖 `-skip_must_read`），断言存活 8s、日志无 Error、截屏彩色像素占比 0.636~0.644 确认直接进入地图界面；-Phase 1 / -Phase 3 回归 PASS。
 - **独立真窗口验证**：测试方自启 love.exe 8s 存活、日志零 quiz/update_manager/updater 字样（无答题页、无联网回退风险）、无 Error。
+- **追加减验判定：PASS** —— 可合回 master。
+
+## 七、追加减验：fix/lobby-ui-layout @ fdc648b（2026-12-19，PASS）
+
+> Gate 后追加界面重排：大厅/HUD 动态字高布局引擎 + 真窗口资源加载死锁修复。
+
+- **diff 审查**：sound_db.lua / image_db.lua 仅在 queue_load_done 终局分发处 push→supply（非阻塞投递）+ 线程 DONE 后 break，无头与真窗口加载管线行为验证均正常（见下）；lobby_ui/coop/ui 布局引擎改动不影响 harness 命令与既有断言。
+- **截图目视核查（4 张全查）**：1280x720 与 1920x1080 的大厅主页/房主房间页排版均无重叠、无截断、无越界，字号随窗口自适应（1920 下字体更大、行距一致）；Start Match 在未全员 Ready 时正确置灰；面板背后地图美术正常渲染（全量资源加载生效）。
+- **复跑**：`verify.ps1 -Phase 5` ×3 全 PASS（真窗口 -windowed 1280x720 冒烟，截屏彩色占比 0.457~0.458 确认进地图）；**Unit summary: 2 passed, 0 failed**（新增 test_ui_layout.lua 多分辨率断言随 runner 真实执行）；-Phase 4/3/2/1 回归全 PASS。
+- **独立真窗口验证**：测试方自启 love.exe（windowed 1280x720）8s 存活、启动日志零 Error——**声音加载错误 0、图片加载错误 0**（对比修复前真窗口日志大量 Failed to create audio source），非阻塞 supply 改动未引入丢文件/死锁回归。
 - **追加减验判定：PASS** —— 可合回 master。
 
 ## 七、最终判定与流转
