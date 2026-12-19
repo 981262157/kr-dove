@@ -320,29 +320,6 @@ local function load_test()
 	main.handler = require("dove_modules.test.harness"):init(main.params)
 end
 
-local function load_update_manager()
-	if not main.params.update_enabled then
-		loader:load_next()
-		return
-	end
-	local update_manager = require("dove_modules.updater.update_manager")
-	main.handler = update_manager
-	update_manager:init(main.params, function()
-		loader:load_next()
-	end)
-end
-
-local function load_must_read()
-	local must_read = require("dove_modules.notice.must_read")
-	main.handler = must_read
-	must_read:init(main.params, function()
-		storage:write_lua("must_read.lua", {
-			read = true
-		})
-		loader:load_next()
-	end)
-end
-
 local function load_launcher()
 	local launcher = require("dove_launcher")
 	launcher:init(main.params, main.recovering_startup, function()
@@ -356,8 +333,6 @@ end
 loader = {
 	methods = {
 		launcher = load_launcher,
-		must_read = load_must_read,
-		update_manager = load_update_manager,
 		director = load_director,
 		test = load_test
 	}
@@ -370,7 +345,7 @@ function loader:load()
 		main:finish_startup()
 	end
 	if main.params.test then
-		-- 测试模式：跳过 settings / must_read / update_manager，
+		-- 测试模式：跳过 settings / update_manager，
 		-- 只保留命令宿主。窗口不可见（conf.lua），静音，不重置窗口模式。
 		main.params.fullscreen = false
 		main.params.vsync = false
@@ -392,8 +367,8 @@ function loader:load()
 		else
 			MU.apply_params(main.params, KR_GAME, KR_TARGET, KR_PLATFORM)
 		end
-		self.items[#self.items + 1] = "must_read"
-		self.items[#self.items + 1] = "update_manager"
+		-- 跳过启动时的作者说明/答题校验页（must_read）与联网更新检查（update_manager），
+		-- 直接进入游戏正常启动/选关流程。
 		self.items[#self.items + 1] = "director"
 	end
 
@@ -401,10 +376,6 @@ function loader:load()
 end
 
 function loader:load_next()
-	local options = main.params.launch_options
-	if self.items[1] == "must_read" and options.skip_must_read and storage:load_lua("must_read.lua") then
-		table.remove(self.items, 1)
-	end
 	local next_item = table.remove(self.items, 1)
 	if next_item then
 		self.methods[next_item]()

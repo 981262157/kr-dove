@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复：移除启动时作者说明/答题校验页（fix/remove-startup-quiz）（kr-agent2）
+- 根因：`main.lua` 启动链 `launcher -> must_read -> update_manager -> director` 中，`must_read` 即 Dove 原版首启“作者的话/必做选择题”校验页；本地无 `must_read.lua` 通过标记时会一直停在答题页，无法直接进入游戏。且本仓库含联机改动，`update_manager` 联网比对 `current_version_commit_hash.txt` 时可能按远端版本覆盖本地源码（验证过程中曾触发并将 `all/game.lua` 等回退为无联机版本，已全部还原），进一步阻碍正常启动。
+- 改动：`main.lua` 移除 `load_must_read()`、`load_update_manager()` 及启动 items 中的 `must_read`、`update_manager`；启动（设置页/跳过设置后）直接进入 `director` → 地图选关界面。保留设置页启动逻辑、存档槽读取、资源加载、三人联机大厅（地图右上入口与 `coop/*`）及 `-test` 测试宿主不变；未删除 `must_read`/`update_manager` 模块文件，仅从正常启动链摘除。
+- 测试：`tests/coop/phase5_playable.ps1` 真窗口启动冒烟改用 `-skip_settings`（不再依赖无效的 `-skip_must_read` 标记），8s 后断言进程存活、stdout/stderr 无 `Error:`/`stack traceback`/`attempt to`、并抓取 1707x1067 截图计算彩色像素占比 0.638 确认已直接进入彩色地图界面而非黑底答题页；`scripts/verify.ps1 -Phase 5` 退出码 0（含图形大厅流程、房间名、物理 IP、骨骼观战回归与单元测试）。`luacheck` 未安装仍如实 SKIP。
+
 ### Phase 5：可玩化收尾（图形大厅、资源拉取、P4 P3 修复、骨骼观战）（kr-agent2）
 - Git 流程：从 master（281a8a1）切出 feat/phase5 分支开发。
 - 官方资源拉取（不提交任何资源文件，`_assets` 维持 gitignore）：

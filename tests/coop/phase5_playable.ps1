@@ -4,7 +4,7 @@
       1) 图形大厅 UI 流程（P1 建房/热键配置、UDP 自动发现房间 + 房间名传播 + 物理网卡 IP 筛选、
          P2/P3 一键加入/准备、房主开始进关）；
       2) 观战 exoskeleton 骨骼帧编码/渲染（hero_ashbite 骨骼部件序列化）；
-      3) 真实窗口启动冒烟（-skip_settings -skip_must_read）。
+      3) 真实窗口启动冒烟（-skip_settings 直接绕过已移除的答题/更新页进入地图界面 + 截图确认）。
 #>
 param(
     [string]$LoveExe = $env:KR_LOVE_EXE
@@ -270,7 +270,7 @@ if (-not $failed) {
     $winExe = $resolvedLove
     $winPsi = New-Object System.Diagnostics.ProcessStartInfo
     $winPsi.FileName = $winExe
-    $winPsi.Arguments = '. -skip_settings -skip_must_read'
+    $winPsi.Arguments = '. -skip_settings'
     $winPsi.WorkingDirectory = $RepoRoot
     $winPsi.UseShellExecute = $false
     $winPsi.RedirectStandardOutput = $true
@@ -280,10 +280,45 @@ if (-not $failed) {
     # 异步读取输出，避免阻塞缓冲
     $outTask = $wp.StandardOutput.ReadToEndAsync()
     $errTask = $wp.StandardError.ReadToEndAsync()
-    Start-Sleep -Seconds 6
+    Start-Sleep -Seconds 8
     $wp.Refresh()
     $alive = -not $wp.HasExited
     $exitCode = if ($wp.HasExited) { $wp.ExitCode } else { $null }
+
+    $shotPath = Join-Path $env:TEMP "kr_phase5_window.png"
+    $shotOk = $false
+    $colorRatio = 0.0
+    $shotDesc = "capture skipped"
+    if ($alive) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            Add-Type -AssemblyName System.Drawing
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+            $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+            $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save($shotPath, [System.Drawing.Imaging.ImageFormat]::Png)
+            $total = 0
+            $colored = 0
+            $step = 32
+            for ($py = 0; $py -lt $bounds.Height; $py += $step) {
+                for ($px = 0; $px -lt $bounds.Width; $px += $step) {
+                    $c = $bmp.GetPixel($px, $py)
+                    $mx = [Math]::Max($c.R, [Math]::Max($c.G, $c.B))
+                    $mn = [Math]::Min($c.R, [Math]::Min($c.G, $c.B))
+                    if (($mx - $mn) -gt 30 -and $mx -gt 40) { $colored++ }
+                    $total++
+                }
+            }
+            $colorRatio = if ($total -gt 0) { $colored / $total } else { 0 }
+            $shotDesc = "$($bounds.Width)x$($bounds.Height) PNG colorRatio=$([Math]::Round($colorRatio, 3))"
+            $shotOk = ($bounds.Width -ge 800 -and $bounds.Height -ge 600 -and $colorRatio -ge 0.15)
+            $gfx.Dispose()
+            $bmp.Dispose()
+        } catch {
+            $shotDesc = "capture error: $($_.Exception.Message)"
+        }
+    }
 
     if ($alive) {
         try { Stop-Process -Id $wp.Id -Force } catch {}
@@ -305,8 +340,11 @@ if (-not $failed) {
         Write-Host ($outText.Substring(0, [Math]::Min(1000, $outText.Length)))
         Write-Host ($errText.Substring(0, [Math]::Min(1000, $errText.Length)))
         $failed = $true
+    } elseif (-not $shotOk) {
+        Write-Host "[FAIL] real window did not reach map screen ($shotDesc)" -ForegroundColor Red
+        $failed = $true
     } else {
-        Write-Host "[PASS] real window stayed alive 6s with clean startup log" -ForegroundColor Green
+        Write-Host "[PASS] real window bypassed quiz/update startup, reached map screen in 8s with clean log ($shotDesc)" -ForegroundColor Green
     }
 }
 
