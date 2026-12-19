@@ -1,7 +1,7 @@
 # kr 项目 Phase 5 测试报告（TEST_REPORT_phase5.md）
 
 > **测试人**：kr-agent3（测试工程师）
-> **测试时间**：2026-12-19 15:00 ~ 16:00
+> **测试时间**：2026-12-19 15:00 ~ 16:00；追加减验 2026-12-19 16:20（fix/remove-startup-quiz）
 > **被测版本**：`feat/phase5` @ `e5be744`（feat(phase5): 可玩化收尾——图形大厅、全量资源、P4-1/O-10 修复、骨骼观战），基于 master @ 281a8a1
 > **验收依据**：PRD v1.1（F1.1 图形化收尾 / P2 项）、TRD v1.0 延伸目标、Phase 4 报告 P4-1/O-10 与 kr-agent1 验收指令清单
 > **结论**：**PASS（Round 1 一次通过）** —— 全量资源独立校验 5175/5175 条目 size+sha256 全匹配（0 占位残留）、图形大厅流程与门禁、P4-1/O-10 修复、观战 exoskeleton 序列化/绘制、真实窗口冒烟全部验证通过；`verify.ps1 -Phase 5` 独立复跑 3/3 确定性 PASS，-Phase 4/3/2/1 全回归 PASS。已按 WORKFLOW 3.4 handoff kr-agent1 做最终 Gate 审查。
@@ -69,7 +69,16 @@
 | **提测门槛：`verify.ps1 -Phase N` 退出码 0** | ✅ 3/3 确定性 PASS |
 | **全量回归：Phase 1~4** | ✅ PASS |
 
-## 六、最终判定与流转
+## 六、追加减验：fix/remove-startup-quiz @ 05476c9（2026-12-19，PASS）
+
+> Gate 后追加小修复：main.lua 启动链移除 must_read 首启答题页与 update_manager 联网更新（后者曾按远端 hash 覆盖本地联机源码）。
+
+- **diff 审查**：仅移除 loader 两条目与两个 load 函数，launcher/settings/director/存档/联机逻辑零改动；残留 must_read/update_manager 引用仅在旧版本 changelog 数据文件（未加载）与休眠模块本身，启动链不再触达。
+- **复跑**：`verify.ps1 -Phase 5` ×3 全 PASS —— 真窗口冒烟改为 `-skip_settings` 启动（不再依赖 `-skip_must_read`），断言存活 8s、日志无 Error、截屏彩色像素占比 0.636~0.644 确认直接进入地图界面；-Phase 1 / -Phase 3 回归 PASS。
+- **独立真窗口验证**：测试方自启 love.exe 8s 存活、日志零 quiz/update_manager/updater 字样（无答题页、无联网回退风险）、无 Error。
+- **追加减验判定：PASS** —— 可合回 master。
+
+## 七、最终判定与流转
 
 - **Round 1 判定：PASS。** 无 P0/P1/P2 缺陷；空房间名行为记录为观察项（非缺陷）。
 - 按 WORKFLOW 3.4：已 handoff `kr-agent1` 做最终 Phase Gate 审查。
