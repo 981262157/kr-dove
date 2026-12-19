@@ -325,6 +325,22 @@ function handler.wait(harness, args)
 			ok = false
 		end
 
+		if args.seats_ready ~= nil then
+			local n = 0
+
+			for i = 1, 3 do
+				local seat = snap.seats and snap.seats[i]
+
+				if seat and seat.connected and seat.ready then
+					n = n + 1
+				end
+			end
+
+			if n < tonumber(args.seats_ready) then
+				ok = false
+			end
+		end
+
 		if ok then
 			return {
 				met = true,
@@ -805,6 +821,18 @@ function handler.expect(harness, args)
 		if args.level_boss_lives_cost ~= nil and (not boss.enemy or boss.enemy.lives_cost ~= tonumber(args.level_boss_lives_cost)) then
 			error("level boss lives_cost mismatch: got " .. tostring(boss.enemy and boss.enemy.lives_cost))
 		end
+	end
+
+	if args.room_name ~= nil and tostring(snap.room_name or "") ~= tostring(args.room_name) then
+		error("room_name mismatch: got " .. tostring(snap.room_name) .. ", expected " .. tostring(args.room_name))
+	end
+
+	if args.spectate_exo_frames_min ~= nil and (spec.remote_exo_frame_count or 0) < tonumber(args.spectate_exo_frames_min) then
+		error("spectate exo frame count below expected: " .. tostring(spec.remote_exo_frame_count))
+	end
+
+	if args.spectate_exo_parts_min ~= nil and (spec.remote_exo_part_count or 0) < tonumber(args.spectate_exo_parts_min) then
+		error("spectate exo part count below expected: " .. tostring(spec.remote_exo_part_count))
 	end
 
 	if args.miners_gold_ts ~= nil or args.miners_rush_acum ~= nil then
@@ -1877,6 +1905,221 @@ function handler.wait_file_window_leak(harness, args)
 		leak_id = snap.in_flight_leaks and snap.in_flight_leaks[1] or nil,
 		connected_count = snap.connected_count,
 		template = template
+	}
+end
+
+function handler.lobby_open(harness, args)
+	ensure_slot()
+	local lobby = require("coop.lobby_ui")
+	local view = lobby.open()
+
+	return {
+		open = view.open,
+		page = view.page,
+		fields = view.fields,
+		window = view.window
+	}
+end
+
+function handler.lobby_close(harness, args)
+	local lobby = require("coop.lobby_ui")
+	lobby.close_lobby()
+
+	return {
+		closed = true
+	}
+end
+
+function handler.lobby_set(harness, args)
+	local lobby = require("coop.lobby_ui")
+	local fields = args.fields or args
+
+	for k, v in pairs(fields) do
+		if k ~= "fields" and k ~= "cmd" and k ~= "id" and k ~= "args" then
+			lobby.set_field(k, v)
+		end
+	end
+
+	return lobby.get_view_model().fields
+end
+
+function handler.lobby_click(harness, args)
+	local lobby = require("coop.lobby_ui")
+
+	if not args.name then
+		error("coop_lobby_click requires name")
+	end
+
+	local res = lobby.click_button(args.name)
+	local view = lobby.get_view_model()
+
+	return {
+		ok = res.ok == true,
+		error = res.error,
+		action = args.name,
+		page = view.page,
+		state = view.state,
+		active = view.active,
+		room_name = view.room_name,
+		hero = view.fields.hero,
+		config = view.room and view.room.config or nil,
+		seats = view.room and view.room.seats or nil,
+		rooms = view.rooms
+	}
+end
+
+function handler.lobby_info(harness, args)
+	local lobby = require("coop.lobby_ui")
+	local session = require("coop.session")
+
+	if not session.is_active() then
+		lobby.refresh_rooms()
+	end
+
+	return lobby.get_view_model()
+end
+
+function handler.lobby_wait_room(harness, args)
+	local lobby = require("coop.lobby_ui")
+	local session = require("coop.session")
+	local json = require("lib.json")
+	local timeout_ms = tonumber(args.timeout_ms) or 15000
+	local deadline = love.timer.getTime() + timeout_ms / 1000
+	local want_port = tonumber(args.room_port or args.port)
+	local want_name = args.room_name
+
+	while true do
+		harness:step_once()
+		lobby.refresh_rooms()
+		local view = lobby.get_view_model()
+		local rooms = view.rooms or {}
+
+		for _, room in ipairs(rooms) do
+			if (not want_port or tonumber(room.port) == want_port) and (not want_name or tostring(room.name) == tostring(want_name)) then
+				if args.require_physical then
+					local disc = require("coop.discovery")
+					local rank = disc.rank_ipv4(room.ip)
+
+					if rank < 20 then
+						error("discovered room ip is virtual/loopback: " .. tostring(room.ip) .. " rank=" .. tostring(rank))
+					end
+				end
+
+				return {
+					met = true,
+					room = room,
+					rooms = rooms
+				}
+			end
+		end
+
+		if love.timer.getTime() >= deadline then
+			error("coop_lobby_wait_room timeout: " .. json.encode(args) .. " rooms=" .. tostring(#rooms))
+		end
+
+		love.timer.sleep(0.005)
+	end
+end
+
+function handler.lobby_expect(harness, args)
+	local lobby = require("coop.lobby_ui")
+	local view = lobby.get_view_model()
+
+	if args.open ~= nil and view.open ~= (args.open == true) then
+		error("lobby open mismatch: got " .. tostring(view.open))
+	end
+
+	if args.page and view.page ~= args.page then
+		error("lobby page mismatch: got " .. tostring(view.page) .. ", expected " .. tostring(args.page))
+	end
+
+	if args.state and view.state ~= args.state then
+		error("lobby state mismatch: got " .. tostring(view.state) .. ", expected " .. tostring(args.state))
+	end
+
+	if args.active ~= nil and view.active ~= (args.active == true) then
+		error("lobby active mismatch: got " .. tostring(view.active))
+	end
+
+	if args.room_name and tostring(view.room_name or "") ~= tostring(args.room_name) then
+		error("lobby room_name mismatch: got " .. tostring(view.room_name) .. ", expected " .. tostring(args.room_name))
+	end
+
+	if args.no_error and (view.error and view.error ~= "") then
+		error("lobby error present: " .. tostring(view.error))
+	end
+
+	if type(args.fields) == "table" then
+		for k, v in pairs(args.fields) do
+			if tostring(view.fields[k]) ~= tostring(v) then
+				error(string.format("lobby field %s mismatch: got %s expected %s", k, tostring(view.fields[k]), tostring(v)))
+			end
+		end
+	end
+
+	if type(args.config) == "table" then
+		local cfg = view.room and view.room.config or {}
+
+		for k, v in pairs(args.config) do
+			if tostring(cfg[k]) ~= tostring(v) then
+				error(string.format("lobby config %s mismatch: got %s expected %s", k, tostring(cfg[k]), tostring(v)))
+			end
+		end
+	end
+
+	if args.seats_connected ~= nil then
+		local n = 0
+
+		for _, s in ipairs((view.room and view.room.seats) or {}) do
+			if s.connected then
+				n = n + 1
+			end
+		end
+
+		if n < tonumber(args.seats_connected) then
+			error("lobby connected seats below expected: " .. tostring(n))
+		end
+	end
+
+	if args.seats_ready ~= nil then
+		local n = 0
+
+		for _, s in ipairs((view.room and view.room.seats) or {}) do
+			if s.connected and s.ready then
+				n = n + 1
+			end
+		end
+
+		if n < tonumber(args.seats_ready) then
+			error("lobby ready seats below expected: " .. tostring(n))
+		end
+	end
+
+	if args.rooms_min ~= nil and #(view.rooms or {}) < tonumber(args.rooms_min) then
+		error("lobby rooms below expected: " .. tostring(#(view.rooms or {})))
+	end
+
+	local btn_map = {}
+
+	for _, b in ipairs(view.buttons or {}) do
+		btn_map[b.name] = b
+	end
+
+	if args.has_button and not btn_map[args.has_button] then
+		error("lobby missing button: " .. tostring(args.has_button))
+	end
+
+	if args.button_enabled and (not btn_map[args.button_enabled] or not btn_map[args.button_enabled].enabled) then
+		error("lobby button not enabled: " .. tostring(args.button_enabled))
+	end
+
+	return {
+		ok = true,
+		page = view.page,
+		state = view.state,
+		room_name = view.room_name,
+		fields = view.fields,
+		rooms = view.rooms and #view.rooms or 0
 	}
 end
 

@@ -124,6 +124,87 @@ function spectate.get_subscribers()
 	return list_keys(_subscribers)
 end
 
+local function encode_image_info(ss)
+	if not ss then
+		return nil
+	end
+
+	local qx, qy, qw, qh = 0, 0, 0, 0
+
+	if ss.quad and ss.quad.getViewport then
+		local ok, a, b, c, d = pcall(ss.quad.getViewport, ss.quad)
+
+		if ok then
+			qx, qy, qw, qh = a, b, c, d
+		end
+	end
+
+	return {
+		atlas = ss.atlas,
+		qx = qx,
+		qy = qy,
+		qw = qw,
+		qh = qh,
+		trim = { ss.trim and ss.trim[0] or 0, ss.trim and ss.trim[1] or 0 },
+		size = { ss.size and ss.size[0] or 1, ss.size and ss.size[1] or 1 },
+		ref_scale = ss.ref_scale or 1
+	}
+end
+
+local function encode_exo_parts(f)
+	local exo_frame = f.exo_frame
+
+	if not exo_frame then
+		return nil
+	end
+
+	local EXO = require("all.exoskeleton")
+	local I = require("lib.klove.image_db")
+	local exo = EXO:get_exo_by_frame(exo_frame)
+
+	if not exo or not exo.floats then
+		return nil
+	end
+
+	local buf = exo.floats
+	local base = exo_frame.base
+	local count = exo_frame.count
+	local hidden = f.exo_hidden
+	local parts = {}
+
+	for part_idx = 0, count - 1 do
+		local o = base + part_idx * 10
+
+		if (not hidden or not hidden[part_idx + 1]) and buf[o] ~= 8 then
+			local name_idx = buf[o + 1]
+			local part = exo.parts[name_idx]
+
+			if part then
+				local spr = I:s(part[1])
+				local img = encode_image_info(spr)
+
+				if img then
+					parts[#parts + 1] = {
+						img = img,
+						pox = part[2] or 0,
+						poy = part[3] or 0,
+						alpha = buf[o + 2] or 1,
+						x = buf[o + 3] or 0,
+						y = buf[o + 4] or 0,
+						sx = buf[o + 5] or 1,
+						sy = buf[o + 6] or 1,
+						rot = buf[o + 7] or 0,
+						kx = buf[o + 8] or 0,
+						ky = buf[o + 9] or 0
+					}
+				end
+			end
+		end
+	end
+
+	return parts
+end
+
 local function encode_frame(store, f)
 	if not f or f.hidden then
 		return nil
@@ -158,29 +239,19 @@ local function encode_frame(store, f)
 
 	local ss = f.ss
 
-	if ss and not f.exo_frame then
-		local qx, qy, qw, qh = 0, 0, 0, 0
+	if f.exo_frame then
+		local exo_parts = encode_exo_parts(f)
 
-		if ss.quad and ss.quad.getViewport then
-			local ok, a, b, c, d = pcall(ss.quad.getViewport, ss.quad)
-
-			if ok then
-				qx, qy, qw, qh = a, b, c, d
-			end
+		if exo_parts and #exo_parts > 0 then
+			frame.exo = true
+			frame.exo_parts = exo_parts
 		end
+	elseif ss then
+		local img = encode_image_info(ss)
 
-		frame.img = {
-			atlas = ss.atlas,
-			qx = qx,
-			qy = qy,
-			qw = qw,
-			qh = qh,
-			trim = { ss.trim and ss.trim[0] or 0, ss.trim and ss.trim[1] or 0 },
-			size = { ss.size and ss.size[0] or 1, ss.size and ss.size[1] or 1 },
-			ref_scale = ss.ref_scale or 1
-		}
-	elseif not f.bar_width then
-		frame.exo = true
+		if img then
+			frame.img = img
+		end
 	end
 
 	local eid = f._render_e_id
@@ -482,6 +553,60 @@ function spectate.draw_remote(game, world_transform_applied)
 						G.draw(im, quad, x, y, -(f.r or 0), sx, sy, ox, oy)
 					end
 				end
+			elseif f.exo_parts and #f.exo_parts > 0 then
+				local f_sx = f.flip_x and -1 or 1
+				local f_sy = f.flip_y and -1 or 1
+				local flipf = f_sx * f_sy
+				local render_base_x = (f.pos[1] or 0) + (f.offset[1] or 0)
+				local render_base_y = (rawget(_G, "REF_H") or 768) - ((f.pos[2] or 0) + (f.offset[2] or 0))
+				local fscale_x = f.scale and f.scale[1] or 1
+				local fscale_y = f.scale and f.scale[2] or 1
+
+				for pi = 1, #f.exo_parts do
+					local part = f.exo_parts[pi]
+					local img = part.img
+
+					if img and img.atlas then
+						local im = I:i(img.atlas)
+
+						if im then
+							local iw, ih = im:getDimensions()
+							local qw, qh = img.qw or 0, img.qh or 0
+
+							if qw > 0 and qh > 0 then
+								local quad = G.newQuad(img.qx or 0, img.qy or 0, qw, qh, iw, ih)
+								local ref = img.ref_scale or 1
+								local sx = (part.sx or 1) * f_sx * ref * fscale_x
+								local sy = (part.sy or 1) * f_sy * ref * fscale_y
+								local px, py = (part.x or 0) * f_sx, (part.y or 0) * f_sy
+								px = px * fscale_x
+								py = py * fscale_y
+								local x = px + render_base_x
+								local y = -py + render_base_y
+
+								if (f.r or 0) ~= 0 then
+									local cr = math.cos(-(f.r or 0))
+									local sr = math.sin(-(f.r or 0))
+									local rx = px * cr - py * sr
+									local ry = px * sr + py * cr
+									x = rx + render_base_x
+									y = ry + render_base_y
+								end
+
+								local trim_x = img.trim and img.trim[1] or 0
+								local trim_y = img.trim and img.trim[2] or 0
+								local size_w = img.size and img.size[1] or 1
+								local size_h = img.size and img.size[2] or 1
+								local ox = 0.5 * size_w - trim_x - (part.pox or 0) / ref
+								local oy = 0.5 * size_h - trim_y - (part.poy or 0) / ref
+								local color = f.color or { 255, 255, 255 }
+								local alpha = (f.alpha or 255) * (part.alpha or 1)
+								G.setColor((color[1] or 255) / 255, (color[2] or 255) / 255, (color[3] or 255) / 255, alpha / 255)
+								G.draw(im, quad, x, y, -(f.r or 0) + (part.rot or 0) * flipf, sx, sy, ox, oy)
+							end
+						end
+					end
+				end
 			end
 		end
 	end
@@ -546,7 +671,36 @@ function spectate.get_state()
 			end
 
 			return false
-		end)()
+		end)(),
+		remote_exo_frame_count = (function()
+			local n = 0
+
+			if remote and remote.frames then
+				for i = 1, #remote.frames do
+					if remote.frames[i].exo_parts and #remote.frames[i].exo_parts > 0 then
+						n = n + 1
+					end
+				end
+			end
+
+			return n
+		end)(),
+		remote_exo_part_count = (function()
+			local n = 0
+
+			if remote and remote.frames then
+				for i = 1, #remote.frames do
+					local parts = remote.frames[i].exo_parts
+
+					if parts then
+						n = n + #parts
+					end
+				end
+			end
+
+			return n
+		end)(),
+		exo_supported = true
 	}
 end
 

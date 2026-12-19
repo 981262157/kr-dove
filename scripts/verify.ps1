@@ -2,14 +2,14 @@
 .SYNOPSIS
     kr 项目自动化验证入口脚本（供开发自检与测试验收共用）
 .PARAMETER Phase
-    当前验证阶段（1~4），默认 1
+    当前验证阶段（1~5），默认 1
 .PARAMETER LoveExe
     可选：显式指定 love.exe 路径（也可通过环境变量 KR_LOVE_EXE 指定）
 .PARAMETER Strict
     严格模式：缺少 luacheck 或 love.exe 时直接视为失败（退出码 1）
 #>
 param(
-    [ValidateRange(1, 4)]
+    [ValidateRange(1, 5)]
     [int]$Phase = 1,
     [string]$LoveExe = $env:KR_LOVE_EXE,
     [switch]$Strict

@@ -28,6 +28,7 @@ local utf8 = require("utf8")
 local tower_data
 local configer = require("dove_modules.configer")
 local perf = require("dove_modules.perf.perf")
+local lobby_ui = require("coop.lobby_ui")
 local damage_icons = require("kr1-desktop.data.damage_icons")
 require("klove.kui")
 
@@ -1248,6 +1249,7 @@ end
 
 function screen_map:draw()
 	self.window:draw()
+	lobby_ui.draw_map_entry(self)
 end
 
 function screen_map:change_generation(gen_id)
@@ -1785,6 +1787,10 @@ function screen_map:keyreleased(key)
 end
 
 function screen_map:mousepressed(x, y, button)
+	if lobby_ui.click_map_entry(x, y, button) then
+		return
+	end
+
 	self.window:mousepressed(x, y, button)
 end
 

@@ -1,4 +1,4 @@
-# Kingdom Rush 三人接力联机版 — 使用说明（Phase 1~4 原型）
+# Kingdom Rush 三人接力联机版 — 使用说明（Phase 1~5 可玩版）
 
 > 适用基线：`docs/PRD.md`（v1.1）、`docs/TRD.md`（v1.0）、`docs/WORKFLOW.md`  
 > 工作目录示例：`D:\vscode\kr`（LÖVE 11.5 桌面版）
@@ -6,67 +6,67 @@
 ## 1. 启动前准备
 
 1. 安装 **LÖVE 11.5**（Windows 例：`D:\LOVE\love.exe` / `lovec.exe`），确保 `scripts/verify.ps1` 能检测到 `love.exe`。
-2. 美术资源（`_assets/.../*.dds`、音效 `.ogg`）需在本地存在；仅运行无头自动化测试时，`tests/coop/*.ps1` 会自动生成临时占位 DDS（已 gitignore）。
-3. 本原型采用星型联机拓扑：
+2. 美术与音效资源（`_assets/.../*.dds`、`.ogg`）需在本地存在；仅运行无头自动化测试时，`tests/coop/*.ps1` 会在缺失时生成本地临时占位 DDS（已 gitignore，不提交）。
+3. 星型联机拓扑：
    - **P1 = 房主 / Host**：负责建房、选关/难度/倍率、开波、统一倍速/暂停、局内分红比例调整。
    - **P2 = 中继防线 / Client**、**P3 = 终极防线 / Client**：各自经营本地战场并加入同一房间。
    - 默认游戏端口 `22122`（可自定义），局域网房间发现 UDP 广播端口默认 `22124`（可自定义）。
-4. 三开调试建议：同一台机器上分别启动 3 个 LÖVE 进程，使用不同窗口位置/存档槽；每个进程在保存设置中选用自己想要的英雄与防御塔流派。
+4. 同一台机器三开：分别启动 3 个 LÖVE 进程即可，每个进程可先在设置中选择自己的英雄与流派。
 
-## 2. 本地三开启动（无头/测试驱动方式）
+## 2. 正常图形界面游玩（推荐主路径）
 
-当前原型已内置房间会话、HUD 覆盖层与测试命令通道。开发/验收环境可通过 LÖVE `-test` 命令脚本启动三端（每个进程一个 JSONL 脚本；参考 `tests/coop/phase3_economy_spectate.ps1`、`tests/coop/phase4_polish.ps1`）：
+无需任何 `-test` 命令，直接双击 `love.exe` 或命令行启动：
 
 ```powershell
-# 三个终端分别执行（-test 后面接各自的 jsonl 脚本）
-D:\LOVE\lovec.exe D:\vscode\kr -test D:\path\to\p1.jsonl
-D:\LOVE\lovec.exe D:\vscode\kr -test D:\path\to\p2.jsonl
-D:\LOVE\lovec.exe D:\vscode\kr -test D:\path\to\p3.jsonl
+# 任选其一
+D:\LOVE\love.exe D:\vscode\kr
+D:\LOVE\lovec.exe D:\vscode\kr
 ```
 
-也可直接 `D:\LOVE\love.exe D:\vscode\kr` 启动正常游戏窗口（房间/HUD 逻辑共用同一 `coop.session` 接口）。
+进入主菜单 → 地图/关卡界面 → 点击右上角 **“3P Co-op Lobby / 三人联机”** 按钮打开图形大厅：
 
-## 3. 建房与加入房间
+1. **P1 建房**
+   - 在主页面填写昵称、房间名、选择英雄、游戏端口（默认 22122）、房间发现端口（默认 22124）；
+   - 选择关卡（`level_idx`）与难度，按需调整出怪量/生命/伤害/速度倍率（默认 1.0；金币倍率锁定原版 1.0）；
+   - 点击 **Create Room** 进入房间页，显示 3 个席位状态与已锁定的配置摘要。
+2. **P2 / P3 加入**
+   - 打开大厅主页面，房间列表会按发现端口自动 UDP 刷新（默认 22124，也可手动点 Refresh）；每行显示房间名、房主昵称、关卡、人数与局域网 IP，点击 **Join** 一键加入；
+   - 也可在 **Direct IP** 输入房主 IP + 端口后点击 **Join by IP** 直连（不依赖广播）；
+   - 进入房间页后点击 **Ready / Not Ready** 切换准备状态。
+3. **房主开局**
+   - P1 在房间页可继续微调关卡/难度与四项倍率（改动实时同步三端，进入 LOADING 后锁定不可改）；
+   - 当三个席位均 connected 且 ready 后，**Start Match** 可点击；P1 点击后三端同时进入同一关卡。
+4. **大厅与房间页说明**
+   - UDP 广播会传播房间名（P4-1 已修复），客户端按发现端口列出真实房间名；
+   - 本机多网卡时优先选择真实物理局域网 IPv4（如 192.168.x / 10.x），自动跳过 Clash/虚拟网卡地址（198.18.x 等，O-10 已修复）；直连 IP 输入始终可用可覆盖选择；
+   - 房间页 P2/P3 只读显示倍率，不显示可编辑按钮；P1 可点 `-/+` 调整并回到 LOBBY 生效。
 
-### 3.1 P1 建房
-- 房主创建房间时指定昵称、所选英雄（`selected_hero`）、游戏端口与可选房间广播端口，例如：
-  ```json
-  {"cmd":"coop_host","args":{"port":22122,"discovery_port":22124,"room_name":"MyRoom","nickname":"P1","hero":"hero_gerald","config":{"gen_id":"kr1","level_idx":7,"level_mode":1,"level_difficulty":2,"initial_killer_ratio":0.6}}}
-  ```
+测试/验收环境仍可用 `-test` JSONL 命令脚本驱动同一套大厅与联机会话（见 `tests/coop/phase5_playable.ps1`）；直接运行脚本 `tests/coop/phase5_playable.ps1` 可回归图形大厅流程、房间名传播、物理 IP 筛选、exoskeleton 观战帧与真实窗口启动冒烟。
+
+## 3. 联机规则速览（建房与开局）
+
 - 房间处于 `LOBBY` 时可按 `enemy_count_multiplier`（出怪量倍率）、`enemy_health_multiplier`、`enemy_damage_multiplier`、`enemy_speed_multiplier` 配置并同步三端；`enemy_gold_multiplier` 强制保持 1（沿用原版掉钱）。
 - **配置锁定**：进入关卡加载（`LOADING`）后所有倍率与关卡配置立即冻结，局内不可再改；`initial_killer_ratio` 为开局初始分红比例。
-
-### 3.2 局域网 UDP 自动搜房（推荐）
-- 房主处于 `LOBBY` 时，Host 会每隔 1 秒通过 luasocket UDP 广播房间摘要（房间名、房主昵称、游戏端口、关卡、当前人数）到发现端口（默认 `22124`）。
-- P2/P3 启动客户端发现监听并等待房间列表：
-  ```json
-  {"cmd":"coop_discovery_start","args":{"port":22124}}
-  {"cmd":"coop_discovery_wait","args":{"timeout_ms":15000}}
-  ```
-- 发现房间后一键加入（`room_port` 可精确指定主机游戏端口）：
-  ```json
-  {"cmd":"coop_join_discovered","args":{"nickname":"P2","hero":"hero_alleria","room_port":22122}}
-  ```
-
-### 3.3 IP 直连（保留）
-- 不依赖广播时，P2/P3 直接输入房主局域网 IP 与端口加入（仍完全可用）：
-  ```json
-  {"cmd":"coop_join","args":{"host":"192.168.1.20","port":22122,"nickname":"P2","hero":"hero_alleria"}}
-  ```
-- 客户端加入后由 Host 分配席位（P2/P3），房主等待 3 人连接完成后通过 `coop_start` 广播开局并进入同一关卡。
 - 联机模式下全员英雄资源会在进关时预加载；P2/P3 生成器关闭（仅 P1 出怪），三端共享生命值、统一倍速/暂停与当前波次进度。
+- 联机房间会对英雄名做房间级校验；只有房主可改经济/倍率配置。
 
-### 3.4 开局与选英雄
-- 每名玩家在 `hello`/席位信息中交换自己英雄列表（`hero` 或 `heroes`）；联机关卡加载时三端都会预加载三人英雄贴图/音效/骨骼。
-- 房主通过 `coop_start` 锁定配置并广播 `match_start` 后，三端自动进入同一关卡。
+### 3.1 高级/调试：JSONL 命令通道（`-test`）
+
+开发/自动化测试可通过 LÖVE `-test` 命令脚本驱动三端（参考 `tests/coop/phase3_economy_spectate.ps1`、`phase4_polish.ps1`、`phase5_playable.ps1`）：
+
+```powershell
+D:\LOVE\lovec.exe D:\vscode\kr -test D:\path\to\p1.jsonl
+```
+
+主要命令：`coop_lobby_open/close/set/click/info/wait_room/expect`、`coop_host`、`coop_join`、`coop_discovery_start/wait`、`coop_join_discovered`、`coop_start` 等；正常游玩请使用第 2 节图形大厅。
 
 ## 4. 局内 HUD 操作
 
-联机时左上角叠加显示房间摘要、波次进度、当前分红比例、三端队友摘要与 Toast；摘要包含昵称、英雄、在线状态、金币、场上敌人数，危险时显示 `[ALERT]`。
+联机时左上角叠加显示房间摘要、波次进度、当前分红比例、三端队友摘要与 Toast；摘要包含昵称、英雄、在线状态、金币、场上敌人数，危险时显示 `[ALERT]`。HUD 按钮使用独立可点击区域，与战场/鼠标操作分层处理，不会互相遮挡或穿透。
 
 ### 4.1 分红比例（仅 P1/房主可调）
 - 显示：`Ratio: killer X% / allies Y% each`（例如 `killer 60% / allies 20% each`；规则 `ally = floor(G * (1 - x) / 2)`，击杀者 `killer = G - 2 * ally`，总额严格守恒）。
-- 房主 HUD 提供 `-5%` / `+5%` 与 `0%` / `50%` / `100%` 预设按钮，点击后立即以 `ratio_change`（带递增 `ratio_seq`）广播；三端 Toast 提示“Host changed ratio...”，对之后产生的新击杀生效。
+- 房主 HUD 提供 `-5%` / `+5%` 与 `0%` / `50%` / `100%` 预设按钮，点击后立即以 `ratio_change`（带递增 `ratio_seq`）广播；三端 Toast 提示 “Host changed ratio...”，对之后产生的新击杀生效。
 - P2/P3 仅只读显示当前比例，无调节按钮，接口调用会被拒绝。
 - 击杀赏金按 tick 汇总为可靠批次广播：击杀者得 `killer`，另两名队友各得 `ally`；同一怪物仅在其真正被击杀时结算一次。
 
@@ -85,20 +85,33 @@ D:\LOVE\lovec.exe D:\vscode\kr -test D:\path\to\p3.jsonl
 
 1. **切换视角**：点击 `View P1` / `View P2` / `View P3`（自己的按钮显示为 `Self PX`）；切回自己点击 `Self PX`。
 2. **按需推流**：点击后向目标端发送订阅请求（经 Host 转发，支持 P1→P2 直达与 P2→P3 Host 中继）；仅被观战端在存在订阅者时以 **20Hz** 采集动态渲染帧与血条比例，经 `love.data.compress("lz4")` 压缩后走 ENet **Channel 1（unreliable）** 推流；取消观战即停止推流。
-3. **只读限制**：观战期间屏幕上方显示 `Spectating PX (READ-ONLY)` 提示条；本地建造/升级/卖塔、英雄移动、技能、法术、暂定/速度等输入全部被屏蔽，只保留 `View PX/Self PX` 切换按钮与相机拖拽/滚轮缩放。
-4. **后台仿真**：被观战不会暂停本地战场；本地 `simulation:update` 仍在后台全速推进己方防御塔、英雄与敌人，切回自己时无缝继续。
-5. **音效隔离**：观战期间静音常规战斗音效，仅保留 `LooseLife/WaveIncoming/NextWave/Alert/Danger/Warning` 等核心危机与漏怪告警音。
-6. **队友摘要/危机提示**：未观战时每 0.5s 更新队友金币与场上敌人数；敌人大批逼近终点/漏怪/生命归零时对应队友行显示 `[ALERT]`、观战按钮闪烁 `!`。
+3. **角色贴图与骨骼动画（exoskeleton）**：动态帧除普通贴图外，也会序列化 exoskeleton 帧的图集/四元信息（`atlas/qx/qy/qw/qh/trim/size/ref_scale`）与每个部件（`img/pox/poy/alpha/x/y/sx/sy/rot`），观战端按相同部件变换与层级绘制，英雄不会隐身或缺失骨骼动画；阶段统计字段 `remote_exo_frame_count/remote_exo_part_count` 可在命令通道断言。
+4. **只读限制**：观战期间屏幕上方显示 `Spectating PX (READ-ONLY)` 提示条；本地建造/升级/卖塔、英雄移动、技能、法术、暂停/速度等输入全部被屏蔽，只保留 `View PX/Self PX` 切换按钮与相机拖拽/滚轮缩放。
+5. **后台仿真**：被观战不会暂停本地战场；本地 `simulation:update` 仍在后台全速推进己方防御塔、英雄与敌人，切回自己时无缝继续。
+6. **音效隔离**：观战期间静音常规战斗音效，仅保留 `LooseLife/WaveIncoming/NextWave/Alert/Danger/Warning` 等核心危机与漏怪告警音。
+7. **队友摘要/危机提示**：未观战时每 0.5s 更新队友金币与场上敌人数；敌人大批逼近终点/漏怪/生命归零时对应队友行显示 `[ALERT]`、观战按钮闪烁 `!`。
 
 ## 6. 漏怪接力与胜负规则（玩法提示）
 
 - **仅 P1 出怪**：P1 漏怪会以严格剩余血量（例如仅剩 1 HP）从相同 `origin_pi/origin_spi` 出生点传送给 P2；P2 漏怪同理传给 P3；P3 漏怪才扣除全队共享生命值并同步三端，不再回传 P1。
 - **终点不加钱**：P1/P2/P3 怪物抵达终点均不会触发原版终点加钱，只有真正击杀才按当前分红比例结算一次赏金，避免“放怪刷双倍钱”。
 - **胜负**：共享 `lives <= 0` 时三端同步判负；仅当 P1 波次全部完成、三端场上存活敌人均为 0 且网络在途漏怪确认清零时才由 P1 广播全队胜利。
-- **Boss / 特殊剧情关**：V1 采用三端同步触发关卡脚本（三端各自触发 Boss/事件），Boss 实体（`lives_cost=20`）同样走残血接力链；P3 终点扣 20 血可触发全队失败。
+- **Boss / 特殊剧情关**：三端同步触发关卡脚本（三端各自触发 Boss/事件），Boss 实体（`lives_cost=20`）同样走残血接力链；P3 终点扣 20 血可触发全队失败。
 
 ## 7. 断线与房主退出
 
 - 任意队友硬杀/掉线：约 6 秒心跳超时（或 ENet 断开）后 Host 标记该席位离线，三端 Toast 与 HUD 摘要提示 `PX disconnected`；指向该席位的在途漏怪会自动改道（P2 缺席时 P1→P3 直达）或按 P3 到达扣血，不会永久卡死判胜。
 - 房主退出/断开：客户端约 6 秒内检测到并进入 `ENDED` 状态，弹出 `Host left the room` / `Host disconnected` / `Host connection lost (timeout)` HUD 提示并冻结本地战场，等待退回地图/结束对局。
 - 原型不支持对局中途热插拔重连（PRD 明确 Out of Scope）；掉线后建议结束本局重新建房。
+
+## 8. 自动化验证入口
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\verify.ps1 -Phase 1
+powershell -ExecutionPolicy Bypass -File scripts\verify.ps1 -Phase 2
+powershell -ExecutionPolicy Bypass -File scripts\verify.ps1 -Phase 3
+powershell -ExecutionPolicy Bypass -File scripts\verify.ps1 -Phase 4
+powershell -ExecutionPolicy Bypass -File scripts\verify.ps1 -Phase 5
+```
+
+`-Phase 5` 运行单元测试 + `tests/coop/phase5_playable.ps1`（图形大厅建房/发现/房间名/物理 IP/加入/准备/开局、exoskeleton 观战帧断言、真实窗口启动 6 秒无崩溃冒烟）。缺少 `luacheck` 时如实标记 SKIP。

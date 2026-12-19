@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+### Phase 5：可玩化收尾（图形大厅、资源拉取、P4 P3 修复、骨骼观战）（kr-agent2）
+- Git 流程：从 master（281a8a1）切出 feat/phase5 分支开发。
+- 官方资源拉取（不提交任何资源文件，`_assets` 维持 gitignore）：
+  - 通过 `_assets/assets_index.bin` 校验全部 5175 个资源条目的 size + sha256；下载来源依次尝试 GitHub Releases（`CrazySpottedDove/KingdomRushDove`）与 Dove CDN4 `https://krdovedownload4.crazyspotteddove.top/_assets/<path>`，CDN6 `https://krdovedownload6.crazyspotteddove.top:52000/_assets/<path>` 连接不可用。
+  - 音效 `.ogg`：4526/4526 全部下载并校验通过（`_assets/kr1-desktop/sounds/files` 补齐）；`.ttf/.otf/.ttc/.png` 共 16/16 全部校验通过。CDN4 TLS 证书已过期，下载脚本仅对本地拉取关闭证书校验；期间部分大文件连接被重置（curl rc=56）或限速，已重试/记录。美术 `.dds`：633/633 全部下载并校验通过，`_assets` 全量 5175/5175 条目 size+sha256 全部匹配（约 4.6GB，136 字节占位 DDS 已全部替换，`_assets` 未提交）。大文件下载期间 CDN4 出现限速与中途连接重置（curl rc=56），改用断点续传（curl -C -）多次重试后全部完成；CDN6 备用地址连接失败未生效；GitHub Releases 映射中无本批缺失条目，最终全部来自 CDN4。
+- 图形三人联机大厅 UI `coop/lobby_ui.lua`：
+  - 在地图界面绘制“3P Co-op Lobby / 三人联机”入口按钮（`all-desktop/screen_map.lua`），点击打开大厅；也可由 `all/director.lua` 全局接管输入/更新/绘制。无需 `-test` JSONL 命令即可图形完成建房/加入/开局。
+  - P1 主页面：昵称、房间名、英雄选择、游戏端口（默认 22122）、发现端口（默认 22124）、关卡/难度与出怪量/生命/伤害/速度倍率；点 Create Room 进入房间页显示 3 席位/配置摘要；进 LOADING 后配置锁定。
+  - 客户端主页面：UDP 自动发现房间列表（0.35s 刷新）、显示房间名/房主/关卡/人数/IP、点击 Join 一键加入；保留 Direct IP + 端口直连输入。
+  - 房间页：3 席位 connected/ready 状态、P2/P3 Ready 切换、房主配置微调与 Start Match（仅三席位都连接且 ready 时可点）。
+  - HUD/鼠标命中区域与大厅输入分层：弹窗打开时拦截游戏输入，HUD 按钮命中优先，不穿透战场。
+- P4-1 修复（房间名传播）：`coop/discovery.lua` 广播包携带房间名；`coop/session.lua` 将房主房间名写入 welcome/room 消息并使客户端 `room_name` 快照可见，客户端大厅房间页显示真实房间名；`coop_lobby_wait_room` 断言房间名匹配。
+- O-10 修复（局域网 IP 筛选）：`coop/discovery.lua` 新增 `rank_ipv4` 评分与 `detect_lan_ip()`（Windows 解析 `ipconfig`，Linux/macOS 回退 `ip addr`/`ifconfig`）：优先真实局域网段（192.168/10/172.16-31，含默认网关加分），跳过/降权 127/198.18-19(Clash 虚拟网卡)/0.x/169.254，发现列表同端口房间保留评分更高 IP；直连 IP 输入保留可覆盖。`coop_lobby_wait_room(require_physical=true)` 拒绝评分 <20 的虚拟地址。
+- 观战 exoskeleton 骨骼动画补全 `coop/spectate.lua`：
+  - 动态帧新增 `exo` 帧标识与 `exo_parts`：序列化图集与 quad/trim/size/ref_scale 信息，按 `all/exoskeleton.lua` 的 `exo.floats` 逐部件读取图集名/锚点/alpha/x/y/sx/sy/rot（跳过隐藏部件与 type=8 特殊点）；观战端按相同部件变换/层级绘制，避免英雄观战隐身或丢骨骼动画。
+  - 统计字段补齐 `remote_exo_frame_count`、`remote_exo_part_count`；`coop_expect` 支持 `spectate_exo_frames_min/parts_min` 断言。
+- 测试命令与验收脚本：
+  - `dove_modules/test/commands.lua`/`handlers/coop.lua` 新增 `coop_lobby_open|close|set|click|info|wait_room|expect`，`coop_wait` 支持 `seats_ready`，`coop_expect` 支持 `room_name`、`spectate_exo_*`。
+  - 新增 `tests/coop/phase5_playable.ps1`：Scenario A 三端图形大厅流程（建房/配置/房间名/物理 IP 发现/加入/准备/开局、P1 热键倍率调整、配置同步锁定、P2 观战 P1 exoskeleton 帧/部件计数与渲染检查、三端 in-game 断言）；Scenario B 真实窗口启动 7 秒冒烟（进程存活、日志无 Error/stack traceback，并抓取 2560x1440 窗口截图确认正常渲染）。
+  - `scripts/verify.ps1` Phase 参数范围扩展为 1~5。
+- 文档：重写 `docs/COOP_GUIDE.md` 为图形操作为主（双击/`love .` 启动、图形大厅三人联机流程/IP 直连/房间名与网卡筛选说明/观战 exoskeleton/自动化验证入口），JSONL 命令通道降级为高级调试附录。
+- 自检结果：`scripts/verify.ps1 -Phase 1/2/3/4/5` 全部退出码 0；`tests/coop/phase5_playable.ps1` PASS；纯 Lua 单元测试经 LÖVE `--unit-test` PASS；`luacheck` 未安装仍 SKIP。真实窗口截图在临时目录 `%TEMP%\kr_phase5_window.png`（未提交，资源占位情况下仍能正常启动到首启说明页，无崩溃日志）。
+
 ### Phase 4：Boss/特殊关验证、局域网搜房与全量回归收尾（kr-agent2）
 - Git 流程：先提交 Phase 3 测试报告（docs/TEST_REPORT_phase3.md，04a9f30）到 feat/phase3 并合并回 master，再从 master 切出 feat/phase4 分支开发。
 - Boss/特殊剧情关边界验证（PRD F3.3 + TRD Phase 4）：

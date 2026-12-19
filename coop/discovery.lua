@@ -21,6 +21,7 @@ local port = DEFAULT_PORT
 local last_broadcast = 0
 local rooms = {}
 local last_error = nil
+local advertised_ip = nil
 
 local function get_socket()
 	if socket_lib ~= nil then
@@ -50,7 +51,8 @@ local function encode_room(info)
 		port = tonumber(info.port) or 0,
 		level_idx = tonumber(info.level_idx) or 1,
 		connected = tonumber(info.connected) or 0,
-		max_players = 3
+		max_players = 3,
+		ip = tostring(info.ip or advertised_ip or "")
 	})
 end
 
@@ -78,8 +80,129 @@ local function decode_room(data)
 		port = game_port,
 		level_idx = tonumber(msg.level_idx) or 1,
 		connected = tonumber(msg.connected) or 0,
-		max_players = tonumber(msg.max_players) or 3
+		max_players = tonumber(msg.max_players) or 3,
+		advertised_ip = tostring(msg.ip or "")
 	}
+end
+
+local function parse_ipv4(ip)
+	local a, b, c, d = tostring(ip or ""):match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+
+	if not a then
+		return nil
+	end
+
+	a, b, c, d = tonumber(a), tonumber(b), tonumber(c), tonumber(d)
+
+	if a > 255 or b > 255 or c > 255 or d > 255 then
+		return nil
+	end
+
+	return a, b, c, d
+end
+
+--- IPv4 质量评分：优先真实物理局域网地址，排除/降低 Clash 198.18/15、loopback、link-local 等虚拟地址
+function discovery.rank_ipv4(ip)
+	local a, b = parse_ipv4(ip)
+
+	if not a then
+		return -100
+	end
+
+	if a == 127 then
+		return 1
+	elseif a == 0 then
+		return -50
+	elseif a == 169 and b == 254 then
+		return -20
+	elseif a == 198 and (b == 18 or b == 19) then
+		return -50
+	elseif a == 10 then
+		return 60
+	elseif a == 172 and b >= 16 and b <= 31 then
+		return 58
+	elseif a == 192 and b == 168 then
+		return 56
+	else
+		return 20
+	end
+end
+
+--- 从系统网卡信息中挑选带默认网关的物理局域网 IPv4（避免 VMware/TUN/VPN 虚拟网卡）
+local function detect_lan_ip()
+	local candidates = {}
+	local function scan_text(text)
+		if type(text) ~= "string" then
+			return
+		end
+
+		for block in (text .. "\n\n"):gmatch("(.-)\n\n") do
+			local ips = {}
+
+			for ip in block:gmatch("(%d+%.%d+%.%d+%.%d+)") do
+				if parse_ipv4(ip) then
+					ips[#ips + 1] = ip
+				end
+			end
+
+			if #ips > 0 then
+				-- 含 IPv4 + 子网掩码 + 默认网关的块通常有 >=3 个 IPv4 地址
+				local has_gateway = #ips >= 3
+				local first = ips[1]
+				local score = discovery.rank_ipv4(first) + (has_gateway and 15 or 0)
+				candidates[#candidates + 1] = {
+					ip = first,
+					score = score
+				}
+			end
+		end
+	end
+
+	if love and love.system and love.system.getOS and love.system.getOS() == "Windows" then
+		local f = io.popen("ipconfig 2>nul")
+
+		if f then
+			scan_text(f:read("*a"))
+			f:close()
+		end
+	else
+		local f = io.popen("ip -4 addr 2>/dev/null || ifconfig 2>/dev/null")
+
+		if f then
+			scan_text(f:read("*a"))
+			f:close()
+		end
+	end
+
+	table.sort(candidates, function(a, b)
+		return a.score > b.score
+	end)
+
+	for _, c in ipairs(candidates) do
+		if c.score > 0 then
+			return c.ip
+		end
+	end
+
+	return nil
+end
+
+discovery.detect_lan_ip = detect_lan_ip
+
+local function pick_better_ip(old_ip, new_ip)
+	if not old_ip or old_ip == "" then
+		return new_ip
+	end
+
+	if not new_ip or new_ip == "" then
+		return old_ip
+	end
+
+	if discovery.rank_ipv4(new_ip) > discovery.rank_ipv4(old_ip) then
+		return new_ip
+	end
+
+	return old_ip
 end
 
 function discovery.reset()
@@ -91,6 +214,7 @@ function discovery.reset()
 	mode = nil
 	last_broadcast = 0
 	rooms = {}
+	advertised_ip = nil
 end
 
 function discovery.start_host(discovery_port, room_name)
@@ -122,6 +246,7 @@ function discovery.start_host(discovery_port, room_name)
 	mode = "host"
 	port = listen_port
 	last_broadcast = 0
+	advertised_ip = detect_lan_ip()
 
 	return true
 end
@@ -172,6 +297,8 @@ function discovery.host_publish(info, force)
 	end
 
 	last_broadcast = now
+	info = info or {}
+	info.ip = info.ip or advertised_ip
 	local encoded = encode_room(info)
 
 	-- 局域网广播 + 本机回环兜底（接收端按游戏端口去重）
@@ -200,12 +327,24 @@ function discovery.poll()
 		local room = decode_room(data)
 
 		if room and ip then
-			room.ip = ip
+			local best_ip = pick_better_ip(ip, room.advertised_ip)
+			room.ip = best_ip
 			room.port = room.port
 			room.last_seen = now
 			room.seen_at = now
-			-- 同一游戏端口去重，保留最新来源地址
-			rooms[room.port] = room
+			-- 同一游戏端口去重，保留质量更高的地址（物理网卡 > 回环/虚拟网卡）
+			local existing = rooms[room.port]
+
+			if existing and discovery.rank_ipv4(existing.ip) > discovery.rank_ipv4(room.ip) then
+				existing.name = room.name
+				existing.host_name = room.host_name
+				existing.level_idx = room.level_idx
+				existing.connected = room.connected
+				existing.last_seen = now
+				existing.seen_at = now
+			else
+				rooms[room.port] = room
+			end
 		end
 	end
 
@@ -226,6 +365,7 @@ function discovery.get_rooms()
 			name = room.name,
 			host_name = room.host_name,
 			ip = room.ip,
+			advertised_ip = room.advertised_ip,
 			port = game_port,
 			level_idx = room.level_idx,
 			connected = room.connected,

@@ -383,6 +383,7 @@ local function broadcast_room()
 	broadcast({
 		type = "room",
 		state = _state,
+		room_name = _discovery_room_name,
 		seats = serialize_seats(),
 		config = deep_copy(_match_cfg)
 	})
@@ -394,6 +395,7 @@ local function send_welcome(peer, seat_id)
 		protocol = PROTOCOL_VERSION,
 		seat_id = seat_id,
 		state = _state,
+		room_name = _discovery_room_name,
 		seats = serialize_seats(),
 		config = deep_copy(_match_cfg)
 	})
@@ -572,7 +574,6 @@ function session.host_start(opts)
 	_net = net_obj
 	_role = "host"
 	_state = session.STATE_LOBBY
-	_discovery_room_name = opts.room_name or ((opts.nickname or "P1") .. "'s room")
 	_seat_id = 1
 	_port = port
 	_host_ip = "0.0.0.0"
@@ -619,6 +620,7 @@ function session.host_start(opts)
 	seat1.ready = true
 	seat1.connected = true
 	seat1.last_seen = now_ts()
+	_discovery_room_name = opts.room_name or ((opts.nickname or "P1") .. "'s room")
 	discovery.start_host(opts.discovery_port, _discovery_room_name)
 
 	return true
@@ -1851,6 +1853,10 @@ local function handle_welcome(msg, now)
 	_seat_id = tonumber(msg.seat_id)
 	_host_last_seen = now
 
+	if msg.room_name and msg.room_name ~= "" then
+		_discovery_room_name = tostring(msg.room_name)
+	end
+
 	if msg.seats then
 		deserialize_seats(msg.seats)
 	end
@@ -1982,6 +1988,10 @@ local function handle_receive(ev, now)
 	elseif msg_type == "welcome" then
 		handle_welcome(msg, now)
 	elseif msg_type == "room" then
+		if msg.room_name and msg.room_name ~= "" then
+			_discovery_room_name = tostring(msg.room_name)
+		end
+
 		if msg.seats then
 			deserialize_seats(msg.seats)
 		end
@@ -2568,6 +2578,7 @@ function session.get_room_state()
 		spectate = spectate.get_state(),
 		peer_summaries = session.get_peer_summaries(),
 		local_spectate_target = _local_spectate_target or 0,
+		room_name = (session.get_state() ~= "IDLE" and _discovery_room_name) or "",
 		notice = _notice or "",
 		notice_until = _notice_until or 0
 	}

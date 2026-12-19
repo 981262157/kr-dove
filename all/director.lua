@@ -25,6 +25,7 @@ local GENS = require("generations.registry")
 local configer = require("dove_modules.configer")
 local network = require("dove_modules.network")
 local coop = require("coop.session")
+local lobby_ui = require("coop.lobby_ui")
 
 local function replace_locale(list, locale)
 	local out = {}
@@ -911,6 +912,7 @@ end
 function director:update(dt)
 	local updated = false
 	coop.update(dt)
+	lobby_ui.update(dt)
 	S:update(dt)
 
 	-- 更新活跃的 item
@@ -1004,6 +1006,14 @@ function director:draw()
 			G.setScissor()
 		end
 	end
+
+	if lobby_ui.is_open() then
+		if self.scissor_w and self.scissor_enabled then
+			G.setScissor()
+		end
+
+		lobby_ui.draw()
+	end
 end
 
 function director:limit_fps()
@@ -1043,6 +1053,12 @@ function director:limit_fps()
 end
 
 function director:keypressed(key, isrepeat)
+	if lobby_ui.is_open() then
+		lobby_ui.keypressed(key, isrepeat)
+
+		return
+	end
+
 	if key == "tab" and love.window.getFullscreen() and love.system.getOS() == "OS X" and (love.keyboard.isDown("lgui") or love.keyboard.isDown("rgui")) then
 		love.window.minimize()
 
@@ -1055,18 +1071,34 @@ function director:keypressed(key, isrepeat)
 end
 
 function director:keyreleased(key, isrepeat)
+	if lobby_ui.is_open() then
+		return
+	end
+
 	if self.active_item and self.active_item.keyreleased then
 		self.active_item:keyreleased(key, isrepeat)
 	end
 end
 
 function director:textinput(t)
+	if lobby_ui.is_open() then
+		lobby_ui.textinput(t)
+
+		return
+	end
+
 	if self.active_item and self.active_item.textinput then
 		self.active_item:textinput(t)
 	end
 end
 
 function director:mousepressed(x, y, button, istouch)
+	if lobby_ui.is_open() then
+		lobby_ui.mousepressed(x, y, button)
+
+		return
+	end
+
 	if DEBUG_CLICK then
 		log.debug("mouspressed at (%i,%i)", x, y)
 	end
@@ -1081,6 +1113,12 @@ function director:mousepressed(x, y, button, istouch)
 end
 
 function director:mousereleased(x, y, button, istouch)
+	if lobby_ui.is_open() then
+		lobby_ui.mousereleased(x, y, button)
+
+		return
+	end
+
 	if self.cursor_up then
 		love.mouse.setCursor(self.cursor_up)
 	end
@@ -1091,6 +1129,12 @@ function director:mousereleased(x, y, button, istouch)
 end
 
 function director:wheelmoved(dx, dy)
+	if lobby_ui.is_open() then
+		lobby_ui.wheelmoved(dx, dy)
+
+		return
+	end
+
 	if self.active_item and self.active_item.wheelmoved then
 		self.active_item:wheelmoved(dx, dy)
 	end
