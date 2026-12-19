@@ -116,3 +116,16 @@ powershell -ExecutionPolicy Bypass -File scripts\verify.ps1 -Phase 5
 ```
 
 `-Phase 5` 运行单元测试 + `tests/coop/phase5_playable.ps1`（图形大厅建房/发现/房间名/物理 IP/加入/准备/开局、exoskeleton 观战帧断言、真实窗口启动 6 秒无崩溃冒烟）。缺少 `luacheck` 时如实标记 SKIP。
+
+## 9. Windows v1.0 发布包（如何启动 / 如何打包）
+
+- 已构建发布包目录：`dist\kr-coop-v1.0-win64\`（大体积产物，已 gitignore 不提交 Git）：
+  - 双击 `启动游戏.bat` 或 `kr-coop.exe` 启动；排障可双击 `启动游戏-控制台.bat`（`kr-coop-console.exe`）；
+  - 目录内包含 `kr-coop.exe`（fused 代码约 32MB）、`kr-coop-console.exe`、LÖVE 11.5 运行时 DLL、`license.txt`、`_assets\`（约 4.5GB 外部资源，必须与 exe 同级，不能单独移动 exe）、`README_启动说明.txt`；
+  - `_assets` 不进入 exe/.love：代码归档追加到 LÖVE exe，fused `main.lua` 启动时挂载 exe 同级目录读取 `_assets`，避免超过 zip32 / Windows PE 4GB 上限；首次启动若弹 Windows 防火墙请允许专用网络并放行 UDP 22122（游戏）/22124（自动发现），手动建房加入也可使用 IP 直连。
+- 重新打包（默认版本 `v1.0`）：
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts\package.ps1 -Version v1.0
+  # 可选：-LoveDir D:\LOVE  -OutDir ...  -AssetMode HardLink  -RunVerify
+  ```
+  脚本会检查磁盘空间（默认 `_assets` 目录拷贝；同盘可用 `-AssetMode HardLink`）、生成 fused exe 与启动脚本/README，并校验 `_assets` 文件数/字节数；`dist\` 不进入 Git。

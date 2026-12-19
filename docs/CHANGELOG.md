@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 发布打包：Windows v1.0 发布包（chore/package-v1）（kr-agent2）
+- 打包脚本 `scripts/package.ps1`：
+  - 默认 `-Version v1.0`，支持 `-LoveDir` / `-OutDir` / `-AssetMode Copy|HardLink` / `-RunVerify`；自动定位 LÖVE 11.5（本机 `D:\LOVE`，版本 11.5 r2），检查目标盘剩余空间（要求 >= _assets 体积 + 300MB；实际 D 盘 299.9GB 可用）。
+  - 仅将运行时源码（`all`、`all-desktop`、`coop`、`dove_modules`、`kr1`、`kr1-desktop`、`lib`、`patches`、`plugin`、`slot_2` 与 `main.lua`/`conf.lua`/`version.lua` 等）打成 32.01MB `.love`，追加到 `love.exe` 生成 fused `kr-coop.exe`（32.37MB，SHA256 `04a44e5377512608010af3fc8179c2654db9b1c2ebb2e1e13c3c42dbc88d45fe`），另生成同归档 `kr-coop-console.exe` 供控制台调试；复制 LÖVE 11.5 全部运行时 DLL 与 `license.txt`。
+  - `_assets`（5749 文件，逻辑 4.53GB）严禁进 exe/.love（规避 zip32/PE 4GB 上限），默认目录拷贝到同级 `_assets`（校验文件数/字节数与源完全一致，输出逻辑总计 4.60GB / 5762 文件，磁盘占用 `du 4.7G`，位于 `dist/`，已加入 `.gitignore` 不提交 Git）；可选同盘硬链接模式。
+  - 生成 `启动游戏.bat`、`启动游戏-控制台.bat`、`README_启动说明.txt`（启动方式、单机/局域网三人建房/加入、UDP 22122/22124 防火墙放行、分红/100G 转账/观战、存档路径 `%APPDATA%\LOVE\kingdom_rush_dove`）。
+- 关键技术：`main.lua` 在 fused 检测时、加载 `main_globals`/字体之前，通过 `getSourceBaseDirectory()` 探测同级 `_assets/assets_index.bin` 并用 `love.filesystem.mount(base_dir, "/", true)` 追加挂载 exe 目录，保证 `_assets` 从发布目录读取且不覆盖归档代码、不依赖源码目录 Lua 文件；非 fused 源码/测试模式不受影响。
+- 独立验收（从输出目录 `D:\vscode\kr\dist\kr-coop-v1.0-win64` 启动 `kr-coop.exe -skip_settings -windowed -width 1280 -height 720 -wpos 40,60`）：8s 内直接进入地图界面（无答题页/无报错），点击 `3P Co-op Lobby` 打开大厅主页并 Create Room 进入房主房间页，界面/资源正常；截图保存于 `docs/screenshots/v1.0_pkg_map_1280x720.png`、`v1.0_pkg_lobby_main_1280x720.png`、`v1.0_pkg_lobby_room_1280x720.png`（同时 `%TEMP%\kr_pkg2_*`）。`scripts/verify.ps1 -Phase 5` 退出码 0（unit 2 passed / Phase5 PASS，`luacheck` 未安装 SKIP）。
+
 ### 修复：重排联机大厅与局内 HUD 动态布局（fix/lobby-ui-layout）（kr-agent2）
 - 根因：`coop/lobby_ui.lua` 使用写死的 21~28px 行高/控件高度并沿用地图界面的大字号绘制文本，中文/英文混排时行距小于字号导致多行重叠、控件挤压；`coop/ui.lua` HUD 同样写死 14/16/20px 间距。
 - `coop/lobby_ui.lua` 重排：

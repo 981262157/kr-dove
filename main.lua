@@ -16,6 +16,22 @@ end
 
 love.filesystem.setIdentity(version.identity)
 
+-- Fused 发布包支持：代码打包进 exe 后，_assets 作为 exe 同级目录提供。
+-- 必须在加载字体/模块（main_globals / font_db）之前把 exe 所在目录追加挂载到 LÖVE 文件系统，
+-- 这样 _assets/... 的读取不依赖源码目录，且不覆盖归档内的代码文件。
+if love.filesystem.isFused and love.filesystem.isFused() then
+	local ok_base, fused_base_dir = pcall(love.filesystem.getSourceBaseDirectory)
+
+	if ok_base and fused_base_dir and fused_base_dir ~= "" then
+		local probe = io.open(fused_base_dir .. "/_assets/assets_index.bin", "rb")
+
+		if probe then
+			probe:close()
+			pcall(love.filesystem.mount, fused_base_dir, "/", true)
+		end
+	end
+end
+
 -- 尽早识别 -test：即使错误发生在参数解析之前，errorhandler 也能直接退出。
 KRDOVE_TEST_MODE = false
 

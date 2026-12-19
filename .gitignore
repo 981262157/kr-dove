@@ -72,3 +72,6 @@ build_info.lua
 
 # 本地版本任务提醒（每个开发者自行维护）
 scripts/version_tasks.lua
+
+# 发布包输出（大体积构建物，不提交 Git）
+dist/
